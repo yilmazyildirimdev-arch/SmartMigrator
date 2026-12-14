@@ -11,6 +11,16 @@ namespace SmartMigrator.Tests.Infrastructure;
 public sealed class SqlServerTestDatabase : IAsyncDisposable
 {
     public const string EnvVar = "SMARTMIGRATOR_TEST_SQLSERVER";
+    public const string BackupFolderEnvVar = "SMARTMIGRATOR_TEST_BACKUPFOLDER";
+
+    /// <summary>
+    /// Test yedeklerinin yazılacağı klasör (SUNUCU tarafında). Varsayılan: geçici klasör
+    /// (LocalDB aynı makinede çalıştığı için uygundur). Uzak/Docker sunucuda ortam değişkeniyle verin.
+    /// </summary>
+    public static string BackupFolder =>
+        Environment.GetEnvironmentVariable(BackupFolderEnvVar) is { Length: > 0 } f
+            ? f
+            : Path.Combine(Path.GetTempPath(), "SmartMigratorTests");
     private const string LocalDb = @"Server=(localdb)\MSSQLLocalDB;Integrated Security=True;TrustServerCertificate=True";
 
     private static readonly Lazy<Task<string?>> Unavailable = new(ProbeAsync);
@@ -44,6 +54,16 @@ public sealed class SqlServerTestDatabase : IAsyncDisposable
         await using var cmd = new SqlCommand("SELECT COUNT(*) FROM sys.databases WHERE name = @n", conn);
         cmd.Parameters.AddWithValue("@n", Name);
         return (int)(await cmd.ExecuteScalarAsync())! > 0;
+    }
+
+    /// <summary>SQL komutu çalıştırıp tek değer döner (sunucu bağlantısında, master üzerinde).</summary>
+    public async Task<object?> ScalarAsync(string sql, params (string Name, object Value)[] parameters)
+    {
+        await using var conn = new SqlConnection(ServerConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new SqlCommand(sql, conn);
+        foreach (var (n, v) in parameters) cmd.Parameters.AddWithValue(n, v);
+        return await cmd.ExecuteScalarAsync();
     }
 
     public async ValueTask DisposeAsync()

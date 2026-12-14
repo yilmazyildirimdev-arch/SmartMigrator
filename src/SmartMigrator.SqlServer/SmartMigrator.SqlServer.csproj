@@ -2,10 +2,15 @@
   <!-- SQL Server'a özel tüm kod yalnızca bu projede bulunur. -->
   <PropertyGroup>
     <PackageId>SmartMigrator.SqlServer</PackageId>
+    <RootNamespace>SmartMigrator.SqlServer</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="$(EfCoreVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SmartMigrator.Tests" />
   </ItemGroup>
 
   <ItemGroup>

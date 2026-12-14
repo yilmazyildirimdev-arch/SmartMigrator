@@ -211,7 +211,18 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
         var folder = _options.BackupFolder!;
         Log.BackupStarting(_logger, ContextName, folder);
         var sw = Stopwatch.StartNew();
-        var path = await _backupProvider.BackupAsync(_context, folder, ct);
+        var db = _context.Database;
+        var previousTimeout = db.GetCommandTimeout();
+        db.SetCommandTimeout(_options.CommandTimeoutSeconds);
+        string path;
+        try
+        {
+            path = await _backupProvider.BackupAsync(_context, folder, ct);
+        }
+        finally
+        {
+            db.SetCommandTimeout(previousTimeout);
+        }
         Log.BackupCompleted(_logger, ContextName, path, sw.ElapsedMilliseconds);
         return path;
     }
