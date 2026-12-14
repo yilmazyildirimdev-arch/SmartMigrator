@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using SmartMigrator.Sample.Api.Auth;
 using SmartMigrator.Sample.Api.Data;
+using SmartMigrator.Sample.Api.Hooks;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -11,7 +12,8 @@ builder.Services.AddDbContext<AppDbContext>(o =>
 // --- SmartMigrator ---
 builder.Services
     .AddSmartMigrator<AppDbContext>(builder.Configuration)
-    .UseSqlServerBackup();
+    .UseSqlServerBackup()
+    .AddHook<SeedProductsHook>();
 
 builder.Services.AddHealthChecks()
     .AddPendingMigrationsCheck<AppDbContext>(tags: ["ready"]);

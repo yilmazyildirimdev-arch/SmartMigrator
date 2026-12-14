@@ -32,7 +32,7 @@ internal static partial class Log
     [LoggerMessage(1008, LogLevel.Information, "[{Context}] Veritabanı henüz yok; yedek atlandı.")]
     public static partial void BackupSkippedNoDatabase(ILogger logger, string context);
 
-    [LoggerMessage(1009, LogLevel.Debug, "[{Context}] Hook çalışıyor: {Hook}.{Stage}")]
+    [LoggerMessage(1009, LogLevel.Information, "[{Context}] Hook çalışıyor: {Hook}.{Stage}")]
     public static partial void HookRunning(ILogger logger, string context, string hook, string stage);
 
     [LoggerMessage(1010, LogLevel.Information, "[{Context}] Migration'lar uygulanıyor (komut zaman aşımı: {TimeoutSeconds} sn)...")]
@@ -52,4 +52,7 @@ internal static partial class Log
 
     [LoggerMessage(1015, LogLevel.Warning, "[{Context}] {Count} yıkıcı değişiklik bulundu. Yedeğiniz olduğundan emin olun!")]
     public static partial void DestructiveSummary(ILogger logger, string context, int count);
+
+    [LoggerMessage(1016, LogLevel.Information, "[{Context}] Hook tamamlandı: {Hook}.{Stage} ({ElapsedMs} ms)")]
+    public static partial void HookCompleted(ILogger logger, string context, string hook, string stage, long elapsedMs);
 }

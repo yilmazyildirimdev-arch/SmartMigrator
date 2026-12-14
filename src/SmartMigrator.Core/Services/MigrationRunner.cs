@@ -43,7 +43,8 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
         _context = context;
         _options = options.Get(SmartMigratorNames.OptionsName<TContext>());
         _logger = logger;
-        _hooks = hooks.ToList();
+        // Order'a göre sırala; eşitlerde kayıt sırası korunur (OrderBy kararlıdır).
+        _hooks = hooks.OrderBy(h => h.Order).ToList();
         _backupProvider = backupProvider;
         _environmentName = environment?.EnvironmentName
             ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT")
@@ -137,10 +138,8 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
 
             // 6) Önce-hook'ları
             foreach (var hook in _hooks)
-            {
-                Log.HookRunning(_logger, ContextName, hook.GetType().Name, nameof(IMigrationHook<TContext>.OnBeforeMigrateAsync));
-                await hook.OnBeforeMigrateAsync(_context, pending, ct);
-            }
+                await RunHookAsync(hook, nameof(IMigrationHook<TContext>.OnBeforeMigrateAsync), migrationsApplied: false,
+                    () => hook.OnBeforeMigrateAsync(_context, pending, ct));
 
             // 7) Migrate
             var migrateSw = Stopwatch.StartNew();
@@ -158,10 +157,8 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
 
             // 8) Sonra-hook'ları
             foreach (var hook in _hooks)
-            {
-                Log.HookRunning(_logger, ContextName, hook.GetType().Name, nameof(IMigrationHook<TContext>.OnAfterMigrateAsync));
-                await hook.OnAfterMigrateAsync(_context, report, ct);
-            }
+                await RunHookAsync(hook, nameof(IMigrationHook<TContext>.OnAfterMigrateAsync), migrationsApplied: true,
+                    () => hook.OnAfterMigrateAsync(_context, report, ct));
 
             // 9) Süre ve rapor
             return report with { Duration = sw.Elapsed };
@@ -181,6 +178,22 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
             Log.FailureSuppressed(_logger, ContextName);
             return failed;
         }
+    }
+
+    private async Task RunHookAsync(IMigrationHook<TContext> hook, string stage, bool migrationsApplied, Func<Task> invoke)
+    {
+        var name = hook.GetType().Name;
+        Log.HookRunning(_logger, ContextName, name, stage);
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            await invoke();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new MigrationHookException(name, stage, migrationsApplied, ex);
+        }
+        Log.HookCompleted(_logger, ContextName, name, stage, sw.ElapsedMilliseconds);
     }
 
     private MigrationReport Skipped(string reason, TimeSpan elapsed) =>
