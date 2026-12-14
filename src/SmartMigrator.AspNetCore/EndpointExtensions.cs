@@ -1,0 +1,66 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using SmartMigrator.Abstractions;
+using SmartMigrator.AspNetCore;
+using SmartMigrator.Models;
+
+// app.MapMigrationStatus() ek "using" olmadan görünsün diye.
+namespace Microsoft.AspNetCore.Builder;
+
+/// <summary>Migration durum endpoint'i uzantıları.</summary>
+public static class SmartMigratorEndpointExtensions
+{
+    /// <summary>
+    /// SmartMigrator'a kayıtlı TÜM DbContext'lerin migration durumunu JSON olarak dönen bir GET endpoint'i ekler.
+    /// Endpoint salt okunurdur; migration çalıştırmaz. Yetkilendirme için <c>.RequireAuthorization(...)</c> ekleyin.
+    /// </summary>
+    public static RouteHandlerBuilder MapMigrationStatus(this IEndpointRouteBuilder endpoints, string pattern = "/migrations")
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        // Delegate olarak verilir ki dönen IResult yanıta yazılsın (RequestDelegate aşırı yüklemesi seçilmesin).
+        Delegate handler = (HttpContext http) =>
+            BuildAsync(http, http.RequestServices.GetServices<SmartMigratorContextRegistration>().Select(r => r.ContextType));
+        return endpoints.MapGet(pattern, handler)
+            .WithName($"SmartMigrator_Status_{pattern}")
+            .WithDisplayName("SmartMigrator migration durumu");
+    }
+
+    /// <summary>Yalnızca <typeparamref name="TContext"/> için migration durumu endpoint'i ekler.</summary>
+    public static RouteHandlerBuilder MapMigrationStatus<TContext>(this IEndpointRouteBuilder endpoints, string pattern)
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        Delegate handler = (HttpContext http) => BuildAsync(http, [typeof(TContext)]);
+        return endpoints.MapGet(pattern, handler)
+            .WithName($"SmartMigrator_Status_{typeof(TContext).Name}_{pattern}")
+            .WithDisplayName($"SmartMigrator migration durumu ({typeof(TContext).Name})");
+    }
+
+    private static async Task<IResult> BuildAsync(HttpContext http, IEnumerable<Type> contextTypes)
+    {
+        var sp = http.RequestServices;
+        var store = sp.GetService<IMigrationReportStore>();
+        var env = sp.GetService<IHostEnvironment>()?.EnvironmentName ?? "Bilinmiyor";
+        var time = sp.GetService<TimeProvider>() ?? TimeProvider.System;
+
+        var statuses = new List<ContextMigrationStatus>();
+        foreach (var type in contextTypes.Distinct())
+        {
+            var runner = (IMigrationRunner)sp.GetRequiredService(typeof(IMigrationRunner<>).MakeGenericType(type));
+            var report = await runner.GetStatusAsync(http.RequestAborted);
+            var last = store?.GetLast(type);
+            statuses.Add(new ContextMigrationStatus(
+                type.Name, report.Success, report.Error, report.HasPending, report.Applied, report.Pending,
+                last is null ? null : LastRunInfo.From(last)));
+        }
+
+        var response = new MigrationStatusResponse(env, time.GetUtcNow(), statuses);
+        // Herhangi bir context'in durumu okunamadıysa 503 döner (izleme araçları için).
+        return statuses.All(s => s.Success)
+            ? Results.Ok(response)
+            : Results.Json(response, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+}

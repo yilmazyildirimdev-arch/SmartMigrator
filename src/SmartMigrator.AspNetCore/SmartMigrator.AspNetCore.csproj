@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <PackageId>SmartMigrator.AspNetCore</PackageId>
+    <RootNamespace>SmartMigrator.AspNetCore</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>

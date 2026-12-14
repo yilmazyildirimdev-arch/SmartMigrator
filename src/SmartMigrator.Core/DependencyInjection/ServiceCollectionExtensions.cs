@@ -4,6 +4,7 @@ using SmartMigrator.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using SmartMigrator.Abstractions;
+using SmartMigrator.Models;
 using SmartMigrator.Options;
 using SmartMigrator.Services;
 
@@ -57,6 +58,11 @@ public static class ServiceCollectionExtensions
             .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<SmartMigratorOptions>, SmartMigratorOptionsValidator>());
         services.TryAddSingleton<IDestructiveChangeDetector, DestructiveChangeDetector>();
+        services.TryAddSingleton<IMigrationReportStore, InMemoryMigrationReportStore>();
+        if (!services.Any(d => d.ServiceType == typeof(SmartMigratorContextRegistration)
+                               && d.ImplementationInstance is SmartMigratorContextRegistration r
+                               && r.ContextType == typeof(TContext)))
+            services.AddSingleton(new SmartMigratorContextRegistration(typeof(TContext)));
         services.TryAddScoped<IMigrationRunner<TContext>, MigrationRunner<TContext>>();
 
         return new SmartMigratorBuilder(services, typeof(TContext), name);

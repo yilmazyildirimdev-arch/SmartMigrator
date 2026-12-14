@@ -24,6 +24,7 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
     private readonly IReadOnlyList<IMigrationHook<TContext>> _hooks;
     private readonly IDatabaseBackupProvider? _backupProvider;
     private readonly IDestructiveChangeDetector _detector;
+    private readonly IMigrationReportStore? _store;
     private readonly string _environmentName;
 
     /// <summary>Yeni bir runner oluşturur; bağımlılıklar DI tarafından sağlanır.</summary>
@@ -34,8 +35,10 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
         IEnumerable<IMigrationHook<TContext>> hooks,
         IHostEnvironment? environment = null,
         IDatabaseBackupProvider? backupProvider = null,
-        IDestructiveChangeDetector? detector = null)
+        IDestructiveChangeDetector? detector = null,
+        IMigrationReportStore? store = null)
     {
+        _store = store;
         _detector = detector ?? new DestructiveChangeDetector();
         _context = context;
         _options = options.Get(SmartMigratorNames.OptionsName<TContext>());
@@ -71,6 +74,21 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
 
     /// <inheritdoc />
     public async Task<MigrationReport> RunAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var report = await RunCoreAsync(ct);
+            _store?.Save(typeof(TContext), report);
+            return report;
+        }
+        catch (MigrationFailedException ex)
+        {
+            _store?.Save(typeof(TContext), ex.Report);
+            throw;
+        }
+    }
+
+    private async Task<MigrationReport> RunCoreAsync(CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
         Log.Starting(_logger, ContextName, _environmentName);
