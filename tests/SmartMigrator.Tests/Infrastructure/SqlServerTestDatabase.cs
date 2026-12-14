@@ -25,6 +25,8 @@ public sealed class SqlServerTestDatabase : IAsyncDisposable
 
     private static readonly Lazy<Task<string?>> Unavailable = new(ProbeAsync);
 
+    public const string NamePrefix = "SmartMigratorTest_";
+
     private SqlServerTestDatabase(string serverConnectionString, string name)
     {
         ServerConnectionString = serverConnectionString;
@@ -44,7 +46,7 @@ public sealed class SqlServerTestDatabase : IAsyncDisposable
     {
         var reason = await Unavailable.Value;
         Assert.SkipWhen(reason is not null, $"SQL Server'a ulaşılamadı; entegrasyon testi atlandı. {reason}");
-        return new SqlServerTestDatabase(ServerConnectionStringFromEnv, $"SmartMigratorTest_{Guid.NewGuid():N}");
+        return new SqlServerTestDatabase(ServerConnectionStringFromEnv, $"{NamePrefix}{Guid.NewGuid():N}");
     }
 
     public async Task<bool> ExistsAsync()
@@ -66,6 +68,32 @@ public sealed class SqlServerTestDatabase : IAsyncDisposable
         return await cmd.ExecuteScalarAsync();
     }
 
+    /// <summary>
+    /// Yarıda kesilen önceki test koşularından kalan (2 saatten eski) geçici veritabanlarını temizler.
+    /// </summary>
+    private static async Task DropStaleDatabasesAsync(SqlConnection conn)
+    {
+        var stale = new List<string>();
+        await using (var cmd = new SqlCommand(
+            "SELECT name FROM sys.databases WHERE name LIKE @prefix AND create_date < DATEADD(HOUR, -2, GETDATE())", conn))
+        {
+            cmd.Parameters.AddWithValue("@prefix", NamePrefix.Replace("_", "[_]") + "%");
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) stale.Add(reader.GetString(0));
+        }
+
+        foreach (var name in stale)
+        {
+            try
+            {
+                await using var drop = new SqlCommand(
+                    $"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{name}];", conn);
+                await drop.ExecuteNonQueryAsync();
+            }
+            catch (SqlException) { /* başka bir koşu kullanıyor olabilir; sorun değil */ }
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         SqlConnection.ClearAllPools();
@@ -82,13 +110,58 @@ public sealed class SqlServerTestDatabase : IAsyncDisposable
         await cmd.ExecuteNonQueryAsync();
     }
 
+    /// <summary>
+    /// Yedekten yeni bir geçici veritabanına geri yükler (dosyalar sunucunun varsayılan veri klasörüne taşınır).
+    /// Dönen nesne dispose edildiğinde geri yüklenen veritabanı da silinir.
+    /// </summary>
+    public async Task<SqlServerTestDatabase> RestoreCopyAsync(string backupPath)
+    {
+        var copy = new SqlServerTestDatabase(ServerConnectionString, $"{NamePrefix}{Guid.NewGuid():N}");
+        await using var conn = new SqlConnection(ServerConnectionString);
+        await conn.OpenAsync();
+
+        string dataPath;
+        await using (var cmd = new SqlCommand("SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(4000))", conn))
+            dataPath = (string)(await cmd.ExecuteScalarAsync())!;
+
+        var moves = new List<(string Logical, string Physical)>();
+        await using (var cmd = new SqlCommand("RESTORE FILELISTONLY FROM DISK = @p", conn))
+        {
+            cmd.Parameters.AddWithValue("@p", backupPath);
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var logical = reader.GetString(reader.GetOrdinal("LogicalName"));
+                var ext = reader.GetString(reader.GetOrdinal("Type")) == "L" ? "_log.ldf" : ".mdf";
+                moves.Add((logical, dataPath + copy.Name + "_" + moves.Count + ext));
+            }
+        }
+
+        await using (var cmd = new SqlCommand { Connection = conn })
+        {
+            var parts = new List<string>();
+            for (var i = 0; i < moves.Count; i++)
+            {
+                parts.Add($"MOVE @l{i} TO @f{i}");
+                cmd.Parameters.AddWithValue($"@l{i}", moves[i].Logical);
+                cmd.Parameters.AddWithValue($"@f{i}", moves[i].Physical);
+            }
+            cmd.CommandText = $"RESTORE DATABASE [{copy.Name}] FROM DISK = @p WITH {string.Join(", ", parts)}";
+            cmd.Parameters.AddWithValue("@p", backupPath);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        return copy;
+    }
+
     private static async Task<string?> ProbeAsync()
     {
         try
         {
-            var cs = new SqlConnectionStringBuilder(ServerConnectionStringFromEnv) { ConnectTimeout = 5 }.ConnectionString;
+            // LocalDB ilk açılışta (soğuk başlatma) 10-20 sn sürebilir; kısa zaman aşımı testleri gereksiz yere atlatır.
+            var cs = new SqlConnectionStringBuilder(ServerConnectionStringFromEnv) { ConnectTimeout = 60 }.ConnectionString;
             await using var conn = new SqlConnection(cs);
             await conn.OpenAsync();
+            await DropStaleDatabasesAsync(conn);
             return null;
         }
         catch (Exception ex)
