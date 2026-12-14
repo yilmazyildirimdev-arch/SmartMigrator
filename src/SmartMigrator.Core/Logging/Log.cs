@@ -65,6 +65,9 @@ internal static partial class Log
     [LoggerMessage(1021, LogLevel.Debug, "[{Context}] Önizleme: {Count} bekleyen migration, {Warnings} uyarı.")]
     public static partial void Previewed(ILogger logger, string context, int count, int warnings);
 
+    [LoggerMessage(1022, LogLevel.Error, "[{Context}] Migration başarısız oldu ancak öncesinde yedek alındı ({BackupPath}). Geri dönmek için aşağıdaki komutu SQL Server Management Studio'da çalıştırın:\n{RestoreCommand}")]
+    public static partial void RestoreHint(ILogger logger, string context, string backupPath, string restoreCommand);
+
     [LoggerMessage(1017, LogLevel.Debug, "[{Context}] Geçmiş kaydı yazıldı ({Table}, başarılı={Success}).")]
     public static partial void HistoryWritten(ILogger logger, string context, string table, bool success);
 

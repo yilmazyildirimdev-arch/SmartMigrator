@@ -12,6 +12,7 @@ namespace SmartMigrator.Models;
 /// <param name="Success">Başarılı mı?</param>
 /// <param name="Error">Hata mesajı; başarılıysa null.</param>
 /// <param name="LibraryVersion">SmartMigrator sürümü.</param>
+/// <param name="RestoreCommand">Yedeğe geri dönmek için elle çalıştırılacak komut; yedek yoksa null.</param>
 public sealed record MigrationHistoryEntry(
     int Id,
     IReadOnlyList<string> MigrationIds,
@@ -23,4 +24,5 @@ public sealed record MigrationHistoryEntry(
     string? BackupPath,
     bool Success,
     string? Error,
-    string LibraryVersion);
+    string LibraryVersion,
+    string? RestoreCommand = null);

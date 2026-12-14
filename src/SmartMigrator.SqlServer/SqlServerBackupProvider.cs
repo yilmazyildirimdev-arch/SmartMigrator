@@ -75,6 +75,28 @@ public sealed partial class SqlServerBackupProvider(
         }
     }
 
+    /// <summary>
+    /// SSMS'te elle çalıştırılacak geri yükleme komutu üretir:
+    /// <code>
+    /// USE [master];
+    /// ALTER DATABASE [Db] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    /// RESTORE DATABASE [Db] FROM DISK = N'...bak' WITH REPLACE;
+    /// ALTER DATABASE [Db] SET MULTI_USER;
+    /// </code>
+    /// Veritabanı adı QUOTENAME mantığıyla (<c>]</c> → <c>]]</c>), yol N'...' sabiti olarak (<c>'</c> → <c>''</c>) kaçışlanır.
+    /// </summary>
+    public string BuildRestoreCommand(string databaseName, string backupPath)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(databaseName);
+        ArgumentException.ThrowIfNullOrEmpty(backupPath);
+        var db = SqlIdentifier.Quote(databaseName);
+        return string.Join(Environment.NewLine,
+            "USE [master];",
+            $"ALTER DATABASE {db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;",
+            $"RESTORE DATABASE {db} FROM DISK = {SqlIdentifier.Literal(backupPath)} WITH REPLACE;",
+            $"ALTER DATABASE {db} SET MULTI_USER;");
+    }
+
     private string BuildFileName(string databaseName)
     {
         var safeName = string.Concat(databaseName.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is '\\' or '/' or ':' ? '_' : c));

@@ -35,6 +35,11 @@ public sealed record MigrationReport(
     /// </summary>
     public string? GeneratedSql { get; init; }
 
+    /// <summary>
+    /// Yedek alındıysa, o yedeğe geri dönmek için ELLE çalıştırılacak komut (ör. SSMS'te). Otomatik çalıştırılmaz.
+    /// </summary>
+    public string? RestoreCommand { get; init; }
+
     /// <summary>Bekleyen migration var mı?</summary>
     public bool HasPending => Pending.Count > 0;
 

@@ -23,6 +23,7 @@ app.MapMigrationStatus("/api/sistem/migrations").RequireAuthorization("Admin");
 - [Nasıl çalışır?](#nasıl-çalışır)
 - [Yedekleme (SQL Server)](#yedekleme-sql-server)
 - [Genişletilmiş geçmiş (__SmartMigratorHistory)](#genişletilmiş-geçmiş-__smartmigratorhistory)
+- [Geri dönüş (RESTORE komutu)](#geri-dönüş-restore-komutu)
 - [Dry-run ve önizleme](#dry-run-ve-önizleme)
 - [Yıkıcı değişiklik uyarıları](#yıkıcı-değişiklik-uyarıları)
 - [Hook'lar (seed vb.)](#hooklar-seed-vb)
@@ -38,7 +39,8 @@ app.MapMigrationStatus("/api/sistem/migrations").RequireAuthorization("Admin");
 
 - **Ortam koruması:** Yalnızca izin verilen ortamlarda (ör. Development, Staging) otomatik migration.
 - **Migration öncesi yedek:** SQL Server için `BACKUP DATABASE ... WITH INIT, CHECKSUM, COPY_ONLY`.
-  Yedek alınamazsa migration **uygulanmaz**.
+  Yedek alınamazsa migration **uygulanmaz**. Migration başarısız olursa kullanıma hazır **RESTORE komutu**
+  loglanır (otomatik geri yükleme yapılmaz).
 - **Yıkıcı değişiklik tespiti:** `DropColumn`, `DropTable`, kolon daraltma, NULL → zorunlu, ham SQL'de
   `DROP/DELETE/TRUNCATE` gibi işlemler için uyarı.
 - **Hook'lar:** Migration öncesi/sonrası özel işlemler (seed, önbellek temizleme...), sıralanabilir.
@@ -175,6 +177,7 @@ public sealed record MigrationReport(
     public string? SkippedReason { get; init; }                 // atlandıysa nedeni
     public bool IsDryRun { get; init; }                         // dry-run/önizleme: veritabanı değişmedi
     public string? GeneratedSql { get; init; }                  // dry-run/önizlemede çalışacak SQL
+    public string? RestoreCommand { get; init; }                // yedek alındıysa: geri dönüş komutu
 }
 ```
 
@@ -207,6 +210,34 @@ Runner'ı doğrudan da kullanabilirsiniz: `IMigrationRunner<AppDbContext>` (scop
 > - **Linux/Docker SQL Server:** ör. `/var/opt/mssql/backup`.
 
 Veritabanı henüz yoksa (ilk kurulum) yedek atlanır.
+
+## Geri dönüş (RESTORE komutu)
+
+SmartMigrator **otomatik geri yükleme yapmaz** (canlıda başka kullanıcıların verisini silebilir). Bunun yerine
+yedek alındığında kullanıma hazır bir komut üretir:
+
+- `MigrationReport.RestoreCommand`'da (başarılı ya da başarısız her çalıştırmada, yedek alındıysa),
+- geçmiş tablosunun `RestoreCommand` kolonunda,
+- durum endpoint'inde `lastRun.restoreCommand` ve `history[].restoreCommand` alanlarında,
+- migration **başarısız** olursa **Error** seviyesinde logda:
+
+```
+fail: [AppDbContext] Migration başarısız oldu ancak öncesinde yedek alındı (C:\SqlYedekler\Uygulama_20261214_083909_908_premigration.bak).
+      Geri dönmek için aşağıdaki komutu SQL Server Management Studio'da çalıştırın:
+      USE [master];
+      ALTER DATABASE [Uygulama] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+      RESTORE DATABASE [Uygulama] FROM DISK = N'C:\SqlYedekler\Uygulama_20261214_083909_908_premigration.bak' WITH REPLACE;
+      ALTER DATABASE [Uygulama] SET MULTI_USER;
+```
+
+> **Dikkat:** Komut çalıştırıldığında veritabanına bağlı **tüm oturumlar kesilir** (`ROLLBACK IMMEDIATE`) ve yedekten
+> sonra yazılan **tüm veriler kaybolur**. Önce uygulamayı durdurun; komutu `sysadmin`/`dbcreator` yetkili bir
+> kullanıcıyla çalıştırın. RESTORE başarısız olursa veritabanı `SINGLE_USER` kalabilir:
+> `ALTER DATABASE [Uygulama] SET MULTI_USER;` ile açın.
+
+Veritabanı adı `QUOTENAME` mantığıyla (`]` → `]]`), yol `N'...'` sabiti olarak (`'` → `''`) kaçışlanır.
+Kendi yedek sağlayıcınızda `IDatabaseBackupProvider.BuildRestoreCommand(databaseName, backupPath)` metodunu
+uygulayarak (varsayılanı `null`) aynı özelliği sağlayabilirsiniz.
 
 ## Dry-run ve önizleme
 
@@ -265,6 +296,7 @@ ile her çalıştırma ayrıca kendi tablomuza yazılır:
 | `Success` | bit | |
 | `Error` | nvarchar(max), null | Hata mesajı |
 | `LibraryVersion` | nvarchar(32) | SmartMigrator sürümü |
+| `RestoreCommand` | nvarchar(max), null | Yedek alındıysa geri dönüş komutu (bkz. [Geri dönüş](#geri-dönüş-restore-komutu)) |
 
 ```csharp
 builder.Services
@@ -273,6 +305,7 @@ builder.Services
     .UseSqlServerHistory();
 ```
 
+- Kolon eksikse (ör. `RestoreCommand` öncesi oluşturulmuş eski tablo) ilk yazmada otomatik eklenir.
 - Tablo **kullanıcının DbContext modeline eklenmez** ve migration'larınızı kirletmez; ilk kayıtta
   `IF OBJECT_ID(...) IS NULL CREATE TABLE ...` ile oluşturulur. Uygulama kullanıcısının `CREATE TABLE` yetkisi olmalıdır
   (ya da tabloyu DBA önceden oluşturabilir).
@@ -358,6 +391,7 @@ public sealed class SeedHook(ILogger<SeedHook> logger) : IMigrationHook<AppDbCon
       "appliedThisRun": ["20261214075128_AddProductStock"],
       "destructiveWarnings": [],
       "backupPath": "C:\\SqlYedekler\\Uygulama_20261214_080037_412_premigration.bak",
+      "restoreCommand": "USE [master];\r\nALTER DATABASE [Uygulama] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;\r\n...",
       "durationMs": 962.7
     },
     "history": [{

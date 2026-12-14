@@ -158,6 +158,7 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
         IReadOnlyList<string> pendingBefore = [];
         IReadOnlyList<string> warnings = [];
         string? backupPath = null;
+        string? restoreCommand = null;
 
         try
         {
@@ -193,7 +194,10 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
 
             // 5) Yedek
             if (_options.BackupBeforeMigrate)
+            {
                 backupPath = await BackupAsync(ct);
+                restoreCommand = BuildRestoreCommand(backupPath);
+            }
 
             // 6) Önce-hook'ları
             foreach (var hook in _hooks)
@@ -212,6 +216,7 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
             var report = new MigrationReport(appliedAfter, pendingAfter, warnings, backupPath, sw.Elapsed, true, null)
             {
                 AppliedThisRun = appliedNow,
+                RestoreCommand = restoreCommand,
             };
 
             // 8) Sonra-hook'ları
@@ -235,7 +240,12 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
             var failed = new MigrationReport(applied, pending, warnings, backupPath, sw.Elapsed, false, ex.Message)
             {
                 AppliedThisRun = pendingBefore.Where(applied.Contains).ToList(),
+                RestoreCommand = restoreCommand,
             };
+
+            // Yedek varsa geri dönüş komutunu açıkça göster (otomatik geri yükleme YAPILMAZ: canlıda tehlikeli).
+            if (backupPath is not null && restoreCommand is not null)
+                Log.RestoreHint(_logger, ContextName, backupPath, restoreCommand);
             await WriteHistoryAsync(failed);
 
             if (_options.FailOnError)
@@ -282,7 +292,8 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
             BackupPath: report.BackupPath,
             Success: report.Success,
             Error: report.Error,
-            LibraryVersion: LibraryVersion);
+            LibraryVersion: LibraryVersion,
+            RestoreCommand: report.RestoreCommand);
         try
         {
             // İptal edilmiş bir çalıştırmanın bile kaydı yazılabilsin diye çağıranın token'ı kullanılmaz.
@@ -305,6 +316,14 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
             return null;
         var migrator = _context.GetService<IMigrator>();
         return migrator.GenerateScript(fromMigration: applied.Count > 0 ? applied[^1] : null, toMigration: pending[^1]);
+    }
+
+    private string? BuildRestoreCommand(string? backupPath)
+    {
+        if (backupPath is null || _backupProvider is null)
+            return null;
+        var databaseName = _context.Database.GetDbConnection().Database;
+        return string.IsNullOrEmpty(databaseName) ? null : _backupProvider.BuildRestoreCommand(databaseName, backupPath);
     }
 
     private MigrationReport Skipped(string reason, TimeSpan elapsed) =>

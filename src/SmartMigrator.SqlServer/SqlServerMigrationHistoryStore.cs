@@ -34,8 +34,8 @@ public sealed class SqlServerMigrationHistoryStore : IMigrationHistoryStore
                 $"""
                 INSERT INTO {SqlIdentifier.QuoteMultipart(tableName)}
                     ([MigrationIds], [AppliedAtUtc], [AppliedBy], [MachineName], [EnvironmentName],
-                     [DurationMs], [BackupPath], [Success], [Error], [LibraryVersion])
-                VALUES (@ids, @at, @by, @machine, @env, @ms, @backup, @success, @error, @version);
+                     [DurationMs], [BackupPath], [Success], [Error], [LibraryVersion], [RestoreCommand])
+                VALUES (@ids, @at, @by, @machine, @env, @ms, @backup, @success, @error, @version, @restore);
                 """, conn, tx);
             cmd.Parameters.AddWithValue("@ids", string.Join(",", entry.MigrationIds));
             cmd.Parameters.Add(new SqlParameter("@at", System.Data.SqlDbType.DateTime2) { Value = entry.AppliedAtUtc });
@@ -47,6 +47,7 @@ public sealed class SqlServerMigrationHistoryStore : IMigrationHistoryStore
             cmd.Parameters.AddWithValue("@success", entry.Success);
             cmd.Parameters.AddWithValue("@error", (object?)entry.Error ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@version", Truncate(entry.LibraryVersion, 32));
+            cmd.Parameters.AddWithValue("@restore", (object?)entry.RestoreCommand ?? DBNull.Value);
             await cmd.ExecuteNonQueryAsync(ct);
             return true;
         }, ct);
@@ -56,11 +57,21 @@ public sealed class SqlServerMigrationHistoryStore : IMigrationHistoryStore
         SqlServerConnectionScope.RunAsync<IReadOnlyList<MigrationHistoryEntry>>(context, async (conn, tx) =>
         {
             var table = SqlIdentifier.QuoteMultipart(tableName);
+
+            // Okuma tabloyu yükseltmez; eski şemada (RestoreCommand kolonu yoksa) NULL döndürülür.
+            bool hasRestoreColumn;
+            await using (var check = new SqlCommand("SELECT COL_LENGTH(@name, 'RestoreCommand')", conn, tx))
+            {
+                check.Parameters.AddWithValue("@name", table);
+                hasRestoreColumn = await check.ExecuteScalarAsync(ct) is not (null or DBNull);
+            }
+            var restoreColumn = hasRestoreColumn ? "[RestoreCommand]" : "CAST(NULL AS nvarchar(max)) AS [RestoreCommand]";
+
             await using var cmd = new SqlCommand(
                 $"""
                 IF OBJECT_ID(@name, N'U') IS NOT NULL
                     SELECT TOP (@count) [Id], [MigrationIds], [AppliedAtUtc], [AppliedBy], [MachineName], [EnvironmentName],
-                           [DurationMs], [BackupPath], [Success], [Error], [LibraryVersion]
+                           [DurationMs], [BackupPath], [Success], [Error], [LibraryVersion], {restoreColumn}
                     FROM {table}
                     ORDER BY [Id] DESC;
                 """, conn, tx);
@@ -83,7 +94,8 @@ public sealed class SqlServerMigrationHistoryStore : IMigrationHistoryStore
                     BackupPath: r.IsDBNull(7) ? null : r.GetString(7),
                     Success: r.GetBoolean(8),
                     Error: r.IsDBNull(9) ? null : r.GetString(9),
-                    LibraryVersion: r.GetString(10)));
+                    LibraryVersion: r.GetString(10),
+                    RestoreCommand: r.IsDBNull(11) ? null : r.GetString(11)));
             }
             return result;
         }, ct);
@@ -106,8 +118,13 @@ public sealed class SqlServerMigrationHistoryStore : IMigrationHistoryStore
                 [BackupPath]      nvarchar(1024) NULL,
                 [Success]         bit            NOT NULL,
                 [Error]           nvarchar(max)  NULL,
-                [LibraryVersion]  nvarchar(32)   NOT NULL
+                [LibraryVersion]  nvarchar(32)   NOT NULL,
+                [RestoreCommand]  nvarchar(max)  NULL
             );
+
+            -- Şema yükseltmesi: RestoreCommand kolonu olmadan oluşturulmuş eski tablolar
+            IF COL_LENGTH(@name, 'RestoreCommand') IS NULL
+                ALTER TABLE {table} ADD [RestoreCommand] nvarchar(max) NULL;
             """, conn, tx);
         cmd.Parameters.AddWithValue("@name", table);
         try

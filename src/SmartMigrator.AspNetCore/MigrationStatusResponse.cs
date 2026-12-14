@@ -31,11 +31,12 @@ public sealed record LastRunInfo(
     IReadOnlyList<string> AppliedThisRun,
     IReadOnlyList<string> DestructiveWarnings,
     string? BackupPath,
+    string? RestoreCommand,
     double DurationMs)
 {
     internal static LastRunInfo From(MigrationRunRecord r) => new(
         r.FinishedAt, r.Report.Success, r.Report.Error, r.Report.SkippedReason, r.Report.AppliedThisRun,
-        r.Report.DestructiveWarnings, r.Report.BackupPath, Math.Round(r.Report.Duration.TotalMilliseconds, 1));
+        r.Report.DestructiveWarnings, r.Report.BackupPath, r.Report.RestoreCommand, Math.Round(r.Report.Duration.TotalMilliseconds, 1));
 }
 
 /// <summary><c>?preview=true</c> ile dönen önizleme yanıtı (veritabanı değiştirilmez).</summary>
