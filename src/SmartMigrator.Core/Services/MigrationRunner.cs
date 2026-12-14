@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -83,6 +84,28 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
     }
 
     /// <inheritdoc />
+    public async Task<MigrationReport> PreviewAsync(CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var (applied, pending) = await ReadMigrationsAsync(ct);
+            var warnings = pending.Count > 0 ? DetectDestructiveChanges(pending) : [];
+            var sql = GenerateSql(applied, pending);
+            Log.Previewed(_logger, ContextName, pending.Count, warnings.Count);
+            return new MigrationReport(applied, pending, warnings, null, sw.Elapsed, true, null)
+            {
+                IsDryRun = true,
+                GeneratedSql = sql,
+            };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new MigrationReport([], [], [], null, sw.Elapsed, false, ex.Message) { IsDryRun = true };
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<MigrationHistoryEntry>> GetHistoryAsync(int count = 20, CancellationToken ct = default)
     {
         if (_history is null || !_history.CanStore(_context) || count <= 0)
@@ -98,6 +121,8 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
         try
         {
             var report = await RunCoreAsync(ct);
+            if (_options.DryRun)
+                report = report with { IsDryRun = true };
             _store?.Save(typeof(TContext), report);
             return report;
         }
@@ -152,6 +177,19 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
                 Log.DestructiveChange(_logger, ContextName, w);
             if (warnings.Count > 0)
                 Log.DestructiveSummary(_logger, ContextName, warnings.Count);
+
+            // DRY-RUN: yalnızca SQL üret ve dur (yedek, hook, migrate, geçmiş YOK)
+            if (_options.DryRun)
+            {
+                var sql = GenerateSql(applied, pending) ?? "";
+                Log.DryRunCompleted(_logger, ContextName, pending.Count, sql.Length);
+                Log.DryRunSql(_logger, ContextName, sql);
+                return new MigrationReport(applied, pending, warnings, null, sw.Elapsed, true, null)
+                {
+                    IsDryRun = true,
+                    GeneratedSql = sql,
+                };
+            }
 
             // 5) Yedek
             if (_options.BackupBeforeMigrate)
@@ -230,7 +268,7 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
     /// </summary>
     private async Task WriteHistoryAsync(MigrationReport report)
     {
-        if (_history is null || !_history.CanStore(_context))
+        if (_history is null || _options.DryRun || !_history.CanStore(_context))
             return;
 
         var entry = new MigrationHistoryEntry(
@@ -255,6 +293,18 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
         {
             Log.HistoryFailed(_logger, ex, ContextName, _options.HistoryTableName);
         }
+    }
+
+    /// <summary>
+    /// Son uygulanan migration'dan son bekleyen migration'a kadar çalıştırılacak SQL'i üretir.
+    /// Veritabanı yoksa script en baştan başlar (CREATE DATABASE içermez).
+    /// </summary>
+    private string? GenerateSql(IReadOnlyList<string> applied, IReadOnlyList<string> pending)
+    {
+        if (pending.Count == 0)
+            return null;
+        var migrator = _context.GetService<IMigrator>();
+        return migrator.GenerateScript(fromMigration: applied.Count > 0 ? applied[^1] : null, toMigration: pending[^1]);
     }
 
     private MigrationReport Skipped(string reason, TimeSpan elapsed) =>

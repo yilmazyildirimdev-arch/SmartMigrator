@@ -37,3 +37,20 @@ public sealed record LastRunInfo(
         r.FinishedAt, r.Report.Success, r.Report.Error, r.Report.SkippedReason, r.Report.AppliedThisRun,
         r.Report.DestructiveWarnings, r.Report.BackupPath, Math.Round(r.Report.Duration.TotalMilliseconds, 1));
 }
+
+/// <summary><c>?preview=true</c> ile dönen önizleme yanıtı (veritabanı değiştirilmez).</summary>
+/// <param name="Environment">Uygulamanın çalıştığı ortam.</param>
+/// <param name="CheckedAt">Önizlemenin üretildiği an (UTC).</param>
+/// <param name="Contexts">Her DbContext için önizleme.</param>
+public sealed record MigrationPreviewResponse(string Environment, DateTimeOffset CheckedAt, IReadOnlyList<ContextMigrationPreview> Contexts);
+
+/// <summary>Tek bir DbContext için önizleme: bekleyenler, uyarılar ve çalıştırılacak SQL.</summary>
+public sealed record ContextMigrationPreview(
+    string Context,
+    bool Success,
+    string? Error,
+    bool IsDryRun,
+    IReadOnlyList<string> Applied,
+    IReadOnlyList<string> Pending,
+    IReadOnlyList<string> DestructiveWarnings,
+    string? GeneratedSql);

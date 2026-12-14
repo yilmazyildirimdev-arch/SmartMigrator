@@ -19,6 +19,7 @@ public static class SmartMigratorEndpointExtensions
     /// <summary>
     /// SmartMigrator'a kayıtlı TÜM DbContext'lerin migration durumunu JSON olarak dönen bir GET endpoint'i ekler.
     /// Endpoint salt okunurdur; migration çalıştırmaz. Yetkilendirme için <c>.RequireAuthorization(...)</c> ekleyin.
+    /// <c>?preview=true</c> ile bekleyen migration'ların çalıştıracağı SQL'i ve uyarıları döner (<c>PreviewAsync</c>).
     /// </summary>
     public static RouteHandlerBuilder MapMigrationStatus(this IEndpointRouteBuilder endpoints, string pattern = "/migrations")
     {
@@ -44,6 +45,9 @@ public static class SmartMigratorEndpointExtensions
 
     private static async Task<IResult> BuildAsync(HttpContext http, IEnumerable<Type> contextTypes)
     {
+        if (IsPreview(http))
+            return await BuildPreviewAsync(http, contextTypes);
+
         var sp = http.RequestServices;
         var store = sp.GetService<IMigrationReportStore>();
         var env = sp.GetService<IHostEnvironment>()?.EnvironmentName ?? "Bilinmiyor";
@@ -73,6 +77,31 @@ public static class SmartMigratorEndpointExtensions
         var response = new MigrationStatusResponse(env, time.GetUtcNow(), statuses);
         // Herhangi bir context'in durumu okunamadıysa 503 döner (izleme araçları için).
         return statuses.All(s => s.Success)
+            ? Results.Ok(response)
+            : Results.Json(response, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+
+    private static bool IsPreview(HttpContext http) =>
+        http.Request.Query.TryGetValue("preview", out var v) &&
+        (string.Equals(v, "true", StringComparison.OrdinalIgnoreCase) || v == "1");
+
+    private static async Task<IResult> BuildPreviewAsync(HttpContext http, IEnumerable<Type> contextTypes)
+    {
+        var sp = http.RequestServices;
+        var env = sp.GetService<IHostEnvironment>()?.EnvironmentName ?? "Bilinmiyor";
+        var time = sp.GetService<TimeProvider>() ?? TimeProvider.System;
+
+        var previews = new List<ContextMigrationPreview>();
+        foreach (var type in contextTypes.Distinct())
+        {
+            var runner = (IMigrationRunner)sp.GetRequiredService(typeof(IMigrationRunner<>).MakeGenericType(type));
+            var r = await runner.PreviewAsync(http.RequestAborted);
+            previews.Add(new ContextMigrationPreview(
+                type.Name, r.Success, r.Error, r.IsDryRun, r.Applied, r.Pending, r.DestructiveWarnings, r.GeneratedSql));
+        }
+
+        var response = new MigrationPreviewResponse(env, time.GetUtcNow(), previews);
+        return previews.All(p => p.Success)
             ? Results.Ok(response)
             : Results.Json(response, statusCode: StatusCodes.Status503ServiceUnavailable);
     }

@@ -18,6 +18,12 @@ public interface IMigrationRunner
     Task<MigrationReport> RunAsync(CancellationToken ct = default);
 
     /// <summary>
+    /// Ayarlardan (AutoMigrate, ortam koruması, DryRun) BAĞIMSIZ önizleme: bekleyen migration'ları, yıkıcı değişiklik
+    /// uyarılarını ve çalıştırılacak SQL'i döner. Veritabanını değiştirmez, yedek almaz, hook çalıştırmaz.
+    /// </summary>
+    Task<MigrationReport> PreviewAsync(CancellationToken ct = default);
+
+    /// <summary>
     /// Genişletilmiş geçmiş tablosundaki en yeni kayıtları döner. Geçmiş store'u kayıtlı değilse
     /// ya da tablo/veritabanı henüz yoksa boş liste döner.
     /// </summary>

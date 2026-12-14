@@ -33,6 +33,13 @@ public sealed class SmartMigratorOptions
     public int CommandTimeoutSeconds { get; set; } = 300;
 
     /// <summary>
+    /// Dry-run modu: açıkken bekleyen migration'lar ve yıkıcı değişiklik uyarıları hesaplanır, çalıştırılacak SQL
+    /// üretilip loglanır; ancak migration UYGULANMAZ, yedek alınmaz, hook'lar çalışmaz ve geçmişe kayıt yazılmaz.
+    /// AutoMigrate ve ortam koruması yine geçerlidir.
+    /// </summary>
+    public bool DryRun { get; set; }
+
+    /// <summary>
     /// Genişletilmiş geçmiş tablosunun adı (<c>Tablo</c> ya da <c>Sema.Tablo</c>). Yalnızca bir geçmiş
     /// store'u kayıtlıysa (ör. <c>.UseSqlServerHistory()</c>) kullanılır. Şema önceden var olmalıdır.
     /// </summary>

@@ -23,6 +23,18 @@ public sealed record MigrationReport(
     /// <summary>Migration atlandıysa nedeni (ör. AutoMigrate kapalı, ortam izinli değil); aksi halde null.</summary>
     public string? SkippedReason { get; init; }
 
+    /// <summary>
+    /// Rapor bir dry-run (<c>DryRun</c> ayarı) ya da önizleme (<c>PreviewAsync</c>) sonucu mu?
+    /// true ise veritabanında HİÇBİR değişiklik yapılmamıştır.
+    /// </summary>
+    public bool IsDryRun { get; init; }
+
+    /// <summary>
+    /// Dry-run/önizlemede bekleyen migration'ların çalıştıracağı SQL (son uygulanan migration'dan hedefe kadar);
+    /// bekleyen migration yoksa ya da gerçek çalıştırmada null.
+    /// </summary>
+    public string? GeneratedSql { get; init; }
+
     /// <summary>Bekleyen migration var mı?</summary>
     public bool HasPending => Pending.Count > 0;
 

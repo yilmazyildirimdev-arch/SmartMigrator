@@ -23,6 +23,7 @@ app.MapMigrationStatus("/api/sistem/migrations").RequireAuthorization("Admin");
 - [Nasıl çalışır?](#nasıl-çalışır)
 - [Yedekleme (SQL Server)](#yedekleme-sql-server)
 - [Genişletilmiş geçmiş (__SmartMigratorHistory)](#genişletilmiş-geçmiş-__smartmigratorhistory)
+- [Dry-run ve önizleme](#dry-run-ve-önizleme)
 - [Yıkıcı değişiklik uyarıları](#yıkıcı-değişiklik-uyarıları)
 - [Hook'lar (seed vb.)](#hooklar-seed-vb)
 - [Durum endpoint'i ve health check](#durum-endpointi-ve-health-check)
@@ -42,6 +43,8 @@ app.MapMigrationStatus("/api/sistem/migrations").RequireAuthorization("Admin");
   `DROP/DELETE/TRUNCATE` gibi işlemler için uyarı.
 - **Hook'lar:** Migration öncesi/sonrası özel işlemler (seed, önbellek temizleme...), sıralanabilir.
 - **Rapor:** Uygulanan/bekleyen migration'lar, uyarılar, yedek yolu, süre, hata.
+- **Dry-run ve önizleme:** Migration uygulamadan çalışacak SQL'i ve uyarıları görün (`DryRun` ayarı,
+  `PreviewAsync()`, endpoint'te `?preview=true`).
 - **Genişletilmiş geçmiş:** Her çalıştırma (kim, hangi makine, ortam, süre, yedek, hata) ayrı bir
   `__SmartMigratorHistory` tablosuna yazılır; kullanıcının EF modeline dokunulmaz.
 - **ASP.NET Core:** JSON durum endpoint'i ve bekleyen migration health check'i.
@@ -123,6 +126,7 @@ Ek `using` gerekmez; uzantı metotları standart `Microsoft.*` namespace'lerinde
   "AllowedEnvironments": [ "Development", "Staging" ],
   "FailOnError": true,
   "CommandTimeoutSeconds": 300,
+  "DryRun": false,
   "HistoryTableName": "__SmartMigratorHistory"
 }
 ```
@@ -135,6 +139,7 @@ Ek `using` gerekmez; uzantı metotları standart `Microsoft.*` namespace'lerinde
 | `AllowedEnvironments` | `["Development"]` | Otomatik migration'a izin verilen ortamlar (`ASPNETCORE_ENVIRONMENT` / `DOTNET_ENVIRONMENT`). Büyük/küçük harf duyarsız. Boş liste = hiçbir ortam. |
 | `FailOnError` | `true` | Hata olursa `MigrationFailedException` fırlatılır ve uygulama **başlamaz**. `false` ise hata loglanır/raporlanır, uygulama çalışmaya devam eder. |
 | `CommandTimeoutSeconds` | `300` | Yedek ve migration komutlarının zaman aşımı (saniye). |
+| `DryRun` | `false` | Açıkken migration **uygulanmaz**: bekleyenler, uyarılar ve çalışacak SQL hesaplanıp loglanır; yedek alınmaz, hook'lar çalışmaz, geçmişe yazılmaz. AutoMigrate ve ortam koruması yine geçerlidir. Bkz. [Dry-run](#dry-run-ve-önizleme). |
 | `HistoryTableName` | `__SmartMigratorHistory` | Geçmiş tablosunun adı: `Tablo` ya da `Sema.Tablo` (şema önceden var olmalı). Yalnızca `.UseSqlServerHistory()` ile kullanılır. |
 
 Ayarlar açılışta doğrulanır (ör. `BackupBeforeMigrate` açık ama `BackupFolder` boşsa uygulama başlamaz).
@@ -149,6 +154,7 @@ veya tamamen kodla `.AddSmartMigrator<AppDbContext>(o => { ... })`.
 2. Ortam `AllowedEnvironments` içinde değilse → logla ve çık.
 3. Bekleyen migration'ları al; yoksa → "veritabanı güncel" logla ve çık.
 4. Bekleyen migration'larda yıkıcı değişiklik varsa → uyarı logla.
+   `DryRun` açıksa → çalışacak SQL'i üret, logla ve çık (aşağıdaki adımlar atlanır).
 5. `BackupBeforeMigrate` açıksa ve veritabanı varsa → yedek al (başarısızsa dur).
 6. Hook'ların `OnBeforeMigrateAsync`'i.
 7. `CommandTimeout`'u ayarla, `MigrateAsync` çalıştır.
@@ -167,6 +173,8 @@ public sealed record MigrationReport(
 {
     public IReadOnlyList<string> AppliedThisRun { get; init; }  // bu çalıştırmada uygulananlar
     public string? SkippedReason { get; init; }                 // atlandıysa nedeni
+    public bool IsDryRun { get; init; }                         // dry-run/önizleme: veritabanı değişmedi
+    public string? GeneratedSql { get; init; }                  // dry-run/önizlemede çalışacak SQL
 }
 ```
 
@@ -174,7 +182,7 @@ Birden çok uygulama örneği aynı anda açılırsa EF Core 9+ veritabanı düz
 kullanarak migration'ların bir kez uygulanmasını sağlar.
 
 Runner'ı doğrudan da kullanabilirsiniz: `IMigrationRunner<AppDbContext>` (scoped) →
-`GetStatusAsync()` (salt okunur) / `RunAsync()`.
+`GetStatusAsync()` (salt okunur), `PreviewAsync()` (salt okunur, SQL üretir), `RunAsync()`, `GetHistoryAsync(n)`.
 
 ## Yedekleme (SQL Server)
 
@@ -199,6 +207,45 @@ Runner'ı doğrudan da kullanabilirsiniz: `IMigrationRunner<AppDbContext>` (scop
 > - **Linux/Docker SQL Server:** ör. `/var/opt/mssql/backup`.
 
 Veritabanı henüz yoksa (ilk kurulum) yedek atlanır.
+
+## Dry-run ve önizleme
+
+**Dry-run modu** ile uygulama açılışında migration'lar uygulanmaz; yalnızca ne yapılacağı raporlanır.
+Yeni bir sürümü Staging/Production'a almadan önce SQL'i görmek için idealdir.
+
+```json
+"SmartMigrator": { "DryRun": true }
+```
+
+veya ortam değişkeniyle (kod değişikliği olmadan): `SmartMigrator__DryRun=true`
+
+```
+warn: [AppDbContext] DRY-RUN: 2 bekleyen migration UYGULANMADI (yedek alınmadı, hook'lar çalışmadı). Üretilen SQL 837 karakter.
+info: [AppDbContext] DRY-RUN SQL:
+      ALTER TABLE [Products] DROP COLUMN [Description];
+      ...
+```
+
+DryRun açıkken:
+
+- Migration uygulanmaz, yedek alınmaz, hook'lar çalışmaz, geçmiş tablosuna yazılmaz — **veritabanı hiç değişmez**
+  (veritabanı yoksa oluşturulmaz).
+- Bekleyen migration'lar, yıkıcı değişiklik uyarıları ve SQL hesaplanır; rapor `IsDryRun = true`, `GeneratedSql` doludur.
+- SQL, son uygulanan migration'dan son bekleyene kadar `IMigrator.GenerateScript(...)` ile üretilir
+  (veritabanı yoksa en baştan; `CREATE DATABASE` içermez).
+- AutoMigrate ve ortam koruması yine geçerlidir (izin verilmeyen ortamda dry-run da atlanır).
+
+**Önizleme (ayarlardan bağımsız):** `PreviewAsync()` AutoMigrate/ortam/DryRun ayarlarına bakmadan aynı raporu üretir;
+örneğin Production'da bile güvenle çağrılabilir:
+
+```csharp
+var runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner<AppDbContext>>();
+var onizleme = await runner.PreviewAsync();
+Console.WriteLine(onizleme.GeneratedSql);
+```
+
+Endpoint'te: `GET /api/sistem/migrations?preview=true` → her context için `pending`, `destructiveWarnings`,
+`generatedSql`. Önizleme "son çalıştırma" (`lastRun`) olarak kaydedilmez.
 
 ## Genişletilmiş geçmiş (__SmartMigratorHistory)
 
@@ -330,6 +377,7 @@ public sealed class SeedHook(ILogger<SeedHook> logger) : IMigrationHook<AppDbCon
 }
 ```
 
+`?preview=true` ile çalışacak SQL'i döner (bkz. [Dry-run ve önizleme](#dry-run-ve-önizleme)).
 Durum okunamazsa (ör. veritabanına ulaşılamıyorsa) `503` döner. Endpoint migration adlarını ve yedek yollarını
 gösterdiği için **mutlaka yetkilendirme ekleyin** (`.RequireAuthorization(...)`).
 

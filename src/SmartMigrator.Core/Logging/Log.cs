@@ -56,6 +56,15 @@ internal static partial class Log
     [LoggerMessage(1016, LogLevel.Information, "[{Context}] Hook tamamlandı: {Hook}.{Stage} ({ElapsedMs} ms)")]
     public static partial void HookCompleted(ILogger logger, string context, string hook, string stage, long elapsedMs);
 
+    [LoggerMessage(1019, LogLevel.Warning, "[{Context}] DRY-RUN: {Count} bekleyen migration UYGULANMADI (yedek alınmadı, hook'lar çalışmadı). Üretilen SQL {Length} karakter.")]
+    public static partial void DryRunCompleted(ILogger logger, string context, int count, int length);
+
+    [LoggerMessage(1020, LogLevel.Information, "[{Context}] DRY-RUN SQL:\n{Sql}")]
+    public static partial void DryRunSql(ILogger logger, string context, string sql);
+
+    [LoggerMessage(1021, LogLevel.Debug, "[{Context}] Önizleme: {Count} bekleyen migration, {Warnings} uyarı.")]
+    public static partial void Previewed(ILogger logger, string context, int count, int warnings);
+
     [LoggerMessage(1017, LogLevel.Debug, "[{Context}] Geçmiş kaydı yazıldı ({Table}, başarılı={Success}).")]
     public static partial void HistoryWritten(ILogger logger, string context, string table, bool success);
 
