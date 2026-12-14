@@ -56,6 +56,7 @@ public static class ServiceCollectionExtensions
             .Configure(configure)
             .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<SmartMigratorOptions>, SmartMigratorOptionsValidator>());
+        services.TryAddSingleton<IDestructiveChangeDetector, DestructiveChangeDetector>();
         services.TryAddScoped<IMigrationRunner<TContext>, MigrationRunner<TContext>>();
 
         return new SmartMigratorBuilder(services, typeof(TContext), name);
@@ -77,6 +78,14 @@ public static class ServiceCollectionExtensions
             throw new ArgumentException($"{typeof(THook).Name}, {hookInterface.Name}<{builder.ContextType.Name}> arayüzünü uygulamalıdır.");
 
         builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped(hookInterface, typeof(THook)));
+        return builder;
+    }
+
+    /// <summary>Varsayılan yıkıcı değişiklik dedektörünü özel bir uygulamayla değiştirir.</summary>
+    public static ISmartMigratorBuilder UseDestructiveChangeDetector<TDetector>(this ISmartMigratorBuilder builder)
+        where TDetector : class, IDestructiveChangeDetector
+    {
+        builder.Services.Replace(ServiceDescriptor.Singleton<IDestructiveChangeDetector, TDetector>());
         return builder;
     }
 

@@ -23,6 +23,7 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
     private readonly ILogger<MigrationRunner<TContext>> _logger;
     private readonly IReadOnlyList<IMigrationHook<TContext>> _hooks;
     private readonly IDatabaseBackupProvider? _backupProvider;
+    private readonly IDestructiveChangeDetector _detector;
     private readonly string _environmentName;
 
     /// <summary>Yeni bir runner oluşturur; bağımlılıklar DI tarafından sağlanır.</summary>
@@ -32,8 +33,10 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
         ILogger<MigrationRunner<TContext>> logger,
         IEnumerable<IMigrationHook<TContext>> hooks,
         IHostEnvironment? environment = null,
-        IDatabaseBackupProvider? backupProvider = null)
+        IDatabaseBackupProvider? backupProvider = null,
+        IDestructiveChangeDetector? detector = null)
     {
+        _detector = detector ?? new DestructiveChangeDetector();
         _context = context;
         _options = options.Get(SmartMigratorNames.OptionsName<TContext>());
         _logger = logger;
@@ -107,6 +110,8 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
             warnings = DetectDestructiveChanges(pending);
             foreach (var w in warnings)
                 Log.DestructiveChange(_logger, ContextName, w);
+            if (warnings.Count > 0)
+                Log.DestructiveSummary(_logger, ContextName, warnings.Count);
 
             // 5) Yedek
             if (_options.BackupBeforeMigrate)
@@ -176,8 +181,19 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
     private Task<bool> DatabaseExistsAsync(CancellationToken ct) =>
         _context.GetService<IRelationalDatabaseCreator>().ExistsAsync(ct);
 
-    // Faz 4'te DestructiveChangeDetector ile doldurulacak.
-    private static IReadOnlyList<string> DetectDestructiveChanges(IReadOnlyList<string> pending) => [];
+    private IReadOnlyList<string> DetectDestructiveChanges(IReadOnlyList<string> pending)
+    {
+        try
+        {
+            return _detector.Detect(_context, pending).Select(c => c.ToString()).ToList();
+        }
+        catch (Exception ex)
+        {
+            // Tespit yalnızca uyarı amaçlıdır; başarısız olması migration'ı engellemez.
+            Log.DetectionFailed(_logger, ex, ContextName);
+            return [];
+        }
+    }
 
     private async Task<string?> BackupAsync(CancellationToken ct)
     {

@@ -46,4 +46,10 @@ internal static partial class Log
 
     [LoggerMessage(1013, LogLevel.Warning, "[{Context}] FailOnError kapalı; hata raporlandı ve uygulama çalışmaya devam ediyor.")]
     public static partial void FailureSuppressed(ILogger logger, string context);
+
+    [LoggerMessage(1014, LogLevel.Warning, "[{Context}] Yıkıcı değişiklik tespiti yapılamadı; migration'a devam ediliyor.")]
+    public static partial void DetectionFailed(ILogger logger, Exception exception, string context);
+
+    [LoggerMessage(1015, LogLevel.Warning, "[{Context}] {Count} yıkıcı değişiklik bulundu. Yedeğiniz olduğundan emin olun!")]
+    public static partial void DestructiveSummary(ILogger logger, string context, int count);
 }

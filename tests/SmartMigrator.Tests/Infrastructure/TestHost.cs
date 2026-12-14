@@ -18,7 +18,16 @@ public static class TestHost
         Action<SmartMigratorOptions>? configure = null,
         string environment = "Development",
         ListLoggerProvider? logs = null,
+        Action<ISmartMigratorBuilder>? extra = null) =>
+        Build<ShopContext>(connectionString, configure, environment, logs, extra);
+
+    public static ServiceProvider Build<TContext>(
+        string connectionString,
+        Action<SmartMigratorOptions>? configure = null,
+        string environment = "Development",
+        ListLoggerProvider? logs = null,
         Action<ISmartMigratorBuilder>? extra = null)
+        where TContext : DbContext
     {
         var services = new ServiceCollection();
         services.AddLogging(b =>
@@ -27,10 +36,10 @@ public static class TestHost
             if (logs is not null) b.AddProvider(logs);
         });
         services.AddSingleton<IHostEnvironment>(new FakeHostEnvironment(environment));
-        services.AddDbContext<ShopContext>(o => o.UseSqlServer(connectionString));
+        services.AddDbContext<TContext>(o => o.UseSqlServer(connectionString));
 
         var builder = services
-            .AddSmartMigrator<ShopContext>(new ConfigurationBuilder().Build())
+            .AddSmartMigrator<TContext>(new ConfigurationBuilder().Build())
             .Configure(o =>
             {
                 o.BackupBeforeMigrate = false;
