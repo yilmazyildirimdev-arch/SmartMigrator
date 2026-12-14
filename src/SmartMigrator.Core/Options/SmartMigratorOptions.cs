@@ -32,6 +32,12 @@ public sealed class SmartMigratorOptions
     /// <summary>Migration komutları için zaman aşımı (saniye).</summary>
     public int CommandTimeoutSeconds { get; set; } = 300;
 
+    /// <summary>
+    /// Genişletilmiş geçmiş tablosunun adı (<c>Tablo</c> ya da <c>Sema.Tablo</c>). Yalnızca bir geçmiş
+    /// store'u kayıtlıysa (ör. <c>.UseSqlServerHistory()</c>) kullanılır. Şema önceden var olmalıdır.
+    /// </summary>
+    public string HistoryTableName { get; set; } = "__SmartMigratorHistory";
+
     /// <summary>Verilen ortam adının izinli ortamlar arasında olup olmadığını döner.</summary>
     public bool IsEnvironmentAllowed(string environmentName) =>
         AllowedEnvironments.Any(e => string.Equals(e?.Trim(), environmentName, StringComparison.OrdinalIgnoreCase));

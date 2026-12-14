@@ -16,6 +16,12 @@ public interface IMigrationRunner
 
     /// <summary>Ayarlara göre (ortam koruması, yedek, hook'lar) bekleyen migration'ları uygular.</summary>
     Task<MigrationReport> RunAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Genişletilmiş geçmiş tablosundaki en yeni kayıtları döner. Geçmiş store'u kayıtlı değilse
+    /// ya da tablo/veritabanı henüz yoksa boş liste döner.
+    /// </summary>
+    Task<IReadOnlyList<MigrationHistoryEntry>> GetHistoryAsync(int count = 20, CancellationToken ct = default);
 }
 
 /// <summary>Belirli bir DbContext için migration durumunu sorgular ve migration'ları uygular.</summary>

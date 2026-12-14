@@ -8,7 +8,10 @@ namespace SmartMigrator.AspNetCore;
 /// <param name="Contexts">Her DbContext için durum.</param>
 public sealed record MigrationStatusResponse(string Environment, DateTimeOffset CheckedAt, IReadOnlyList<ContextMigrationStatus> Contexts);
 
-/// <summary>Tek bir DbContext'in güncel durumu ve son çalıştırması.</summary>
+/// <summary>
+/// Tek bir DbContext'in güncel durumu, son çalıştırması ve genişletilmiş geçmişi
+/// (yalnızca <c>.UseSqlServerHistory()</c> gibi bir geçmiş store'u kayıtlıysa dolu; en yeni 20 kayıt).
+/// </summary>
 public sealed record ContextMigrationStatus(
     string Context,
     bool Success,
@@ -16,7 +19,8 @@ public sealed record ContextMigrationStatus(
     bool HasPending,
     IReadOnlyList<string> Applied,
     IReadOnlyList<string> Pending,
-    LastRunInfo? LastRun);
+    LastRunInfo? LastRun,
+    IReadOnlyList<MigrationHistoryEntry> History);
 
 /// <summary>Uygulama açılışındaki (son) migration çalıştırmasının özeti.</summary>
 public sealed record LastRunInfo(

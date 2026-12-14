@@ -22,6 +22,7 @@ app.MapMigrationStatus("/api/sistem/migrations").RequireAuthorization("Admin");
 - [Ayarlar (appsettings)](#ayarlar-appsettings)
 - [Nasıl çalışır?](#nasıl-çalışır)
 - [Yedekleme (SQL Server)](#yedekleme-sql-server)
+- [Genişletilmiş geçmiş (__SmartMigratorHistory)](#genişletilmiş-geçmiş-__smartmigratorhistory)
 - [Yıkıcı değişiklik uyarıları](#yıkıcı-değişiklik-uyarıları)
 - [Hook'lar (seed vb.)](#hooklar-seed-vb)
 - [Durum endpoint'i ve health check](#durum-endpointi-ve-health-check)
@@ -41,6 +42,8 @@ app.MapMigrationStatus("/api/sistem/migrations").RequireAuthorization("Admin");
   `DROP/DELETE/TRUNCATE` gibi işlemler için uyarı.
 - **Hook'lar:** Migration öncesi/sonrası özel işlemler (seed, önbellek temizleme...), sıralanabilir.
 - **Rapor:** Uygulanan/bekleyen migration'lar, uyarılar, yedek yolu, süre, hata.
+- **Genişletilmiş geçmiş:** Her çalıştırma (kim, hangi makine, ortam, süre, yedek, hata) ayrı bir
+  `__SmartMigratorHistory` tablosuna yazılır; kullanıcının EF modeline dokunulmaz.
 - **ASP.NET Core:** JSON durum endpoint'i ve bekleyen migration health check'i.
 - **Loglama:** `ILogger` ile Türkçe, yapılandırılmış loglar (Serilog ile de çalışır).
 - **Çoklu DbContext** desteği, **sağlayıcıdan bağımsız** çekirdek.
@@ -50,7 +53,7 @@ app.MapMigrationStatus("/api/sistem/migrations").RequireAuthorization("Admin");
 | Paket | İçerik | Bağımlılık |
 |---|---|---|
 | `SmartMigrator.Core` | Ayarlar, sözleşmeler, `MigrationRunner`, yıkıcı değişiklik dedektörü, DI | Yalnızca EF Core Relational (ASP.NET'e bağlı **değil**) |
-| `SmartMigrator.SqlServer` | `SqlServerBackupProvider`, `.UseSqlServerBackup()` | Core + EF Core SqlServer |
+| `SmartMigrator.SqlServer` | `SqlServerBackupProvider`, `.UseSqlServerBackup()`, `.UseSqlServerHistory()` | Core + EF Core SqlServer |
 | `SmartMigrator.AspNetCore` | `RunMigrationsAsync<T>()`, `MapMigrationStatus()`, health check | Core + ASP.NET Core |
 
 Worker Service / konsol uygulamalarında yalnızca `Core` (+ `SqlServer`) yeterlidir.
@@ -91,6 +94,7 @@ builder.Services.AddDbContext<AppDbContext>(o =>
 builder.Services
     .AddSmartMigrator<AppDbContext>(builder.Configuration)  // "SmartMigrator" bölümünü okur
     .UseSqlServerBackup()                                   // migration öncesi .bak
+    .UseSqlServerHistory()                                  // __SmartMigratorHistory tablosu (isteğe bağlı)
     .AddHook<SeedHook>();                                   // isteğe bağlı
 
 builder.Services.AddHealthChecks()
@@ -118,7 +122,8 @@ Ek `using` gerekmez; uzantı metotları standart `Microsoft.*` namespace'lerinde
   "BackupFolder": "C:\\SqlYedekler",
   "AllowedEnvironments": [ "Development", "Staging" ],
   "FailOnError": true,
-  "CommandTimeoutSeconds": 300
+  "CommandTimeoutSeconds": 300,
+  "HistoryTableName": "__SmartMigratorHistory"
 }
 ```
 
@@ -130,6 +135,7 @@ Ek `using` gerekmez; uzantı metotları standart `Microsoft.*` namespace'lerinde
 | `AllowedEnvironments` | `["Development"]` | Otomatik migration'a izin verilen ortamlar (`ASPNETCORE_ENVIRONMENT` / `DOTNET_ENVIRONMENT`). Büyük/küçük harf duyarsız. Boş liste = hiçbir ortam. |
 | `FailOnError` | `true` | Hata olursa `MigrationFailedException` fırlatılır ve uygulama **başlamaz**. `false` ise hata loglanır/raporlanır, uygulama çalışmaya devam eder. |
 | `CommandTimeoutSeconds` | `300` | Yedek ve migration komutlarının zaman aşımı (saniye). |
+| `HistoryTableName` | `__SmartMigratorHistory` | Geçmiş tablosunun adı: `Tablo` ya da `Sema.Tablo` (şema önceden var olmalı). Yalnızca `.UseSqlServerHistory()` ile kullanılır. |
 
 Ayarlar açılışta doğrulanır (ör. `BackupBeforeMigrate` açık ama `BackupFolder` boşsa uygulama başlamaz).
 Kodla ayarlamak için: `.AddSmartMigrator<AppDbContext>(builder.Configuration).Configure(o => o.FailOnError = false)`
@@ -147,7 +153,7 @@ veya tamamen kodla `.AddSmartMigrator<AppDbContext>(o => { ... })`.
 6. Hook'ların `OnBeforeMigrateAsync`'i.
 7. `CommandTimeout`'u ayarla, `MigrateAsync` çalıştır.
 8. Hook'ların `OnAfterMigrateAsync`'i.
-9. Süreyi ölç, `MigrationReport` dön; hata varsa `FailOnError`'a göre fırlat ya da raporla.
+9. Süreyi ölç, (varsa) geçmiş tablosuna yaz, `MigrationReport` dön; hata varsa `FailOnError`'a göre fırlat ya da raporla.
 
 ```csharp
 public sealed record MigrationReport(
@@ -193,6 +199,45 @@ Runner'ı doğrudan da kullanabilirsiniz: `IMigrationRunner<AppDbContext>` (scop
 > - **Linux/Docker SQL Server:** ör. `/var/opt/mssql/backup`.
 
 Veritabanı henüz yoksa (ilk kurulum) yedek atlanır.
+
+## Genişletilmiş geçmiş (__SmartMigratorHistory)
+
+EF'in `__EFMigrationsHistory` tablosu yalnızca `MigrationId` ve `ProductVersion` tutar. `.UseSqlServerHistory()`
+ile her çalıştırma ayrıca kendi tablomuza yazılır:
+
+| Kolon | Tip | Açıklama |
+|---|---|---|
+| `Id` | int, identity, PK | |
+| `MigrationIds` | nvarchar(max) | Bu çalıştırmada uygulanan migration'lar (virgülle ayrılmış) |
+| `AppliedAtUtc` | datetime2 | Bitiş zamanı (UTC) |
+| `AppliedBy` | nvarchar(256) | `Environment.UserName` (IIS'te uygulama havuzu kimliği) |
+| `MachineName` | nvarchar(256) | `Environment.MachineName` |
+| `EnvironmentName` | nvarchar(64) | Development, Staging... |
+| `DurationMs` | bigint | Süre |
+| `BackupPath` | nvarchar(1024), null | Alınan yedek |
+| `Success` | bit | |
+| `Error` | nvarchar(max), null | Hata mesajı |
+| `LibraryVersion` | nvarchar(32) | SmartMigrator sürümü |
+
+```csharp
+builder.Services
+    .AddSmartMigrator<AppDbContext>(builder.Configuration)
+    .UseSqlServerBackup()
+    .UseSqlServerHistory();
+```
+
+- Tablo **kullanıcının DbContext modeline eklenmez** ve migration'larınızı kirletmez; ilk kayıtta
+  `IF OBJECT_ID(...) IS NULL CREATE TABLE ...` ile oluşturulur. Uygulama kullanıcısının `CREATE TABLE` yetkisi olmalıdır
+  (ya da tabloyu DBA önceden oluşturabilir).
+- **Başarılı ve başarısız** çalıştırmalar kaydedilir. Veritabanı zaten güncelse veya migration atlandıysa
+  (AutoMigrate kapalı, ortam izinli değil) kayıt yazılmaz.
+- Geçmişe yazılamaması (ör. yetki yok, veritabanı hiç oluşturulamadı) migration sonucunu değiştirmez; uyarı loglanır.
+- Kod içinden: `IMigrationRunner<AppDbContext>.GetHistoryAsync(20)`. Durum endpoint'i son 20 kaydı `history` alanında döner.
+- Başka bir veritabanı için `IMigrationHistoryStore` uygulayıp `.UseHistoryStore<T>()` ile takın.
+
+```sql
+SELECT TOP 20 * FROM [__SmartMigratorHistory] ORDER BY Id DESC;
+```
 
 ## Yıkıcı değişiklik uyarıları
 
@@ -267,7 +312,20 @@ public sealed class SeedHook(ILogger<SeedHook> logger) : IMigrationHook<AppDbCon
       "destructiveWarnings": [],
       "backupPath": "C:\\SqlYedekler\\Uygulama_20261214_080037_412_premigration.bak",
       "durationMs": 962.7
-    }
+    },
+    "history": [{
+      "id": 2,
+      "migrationIds": ["20261214075128_AddProductStock"],
+      "appliedAtUtc": "2026-12-14T08:00:37.71",
+      "appliedBy": "IIS APPPOOL\\Uygulama",
+      "machineName": "WEB01",
+      "environmentName": "Staging",
+      "durationMs": 963,
+      "backupPath": "C:\\SqlYedekler\\Uygulama_20261214_080037_412_premigration.bak",
+      "success": true,
+      "error": null,
+      "libraryVersion": "1.1.0"
+    }]
   }]
 }
 ```
@@ -343,7 +401,8 @@ public sealed class PostgresBackupProvider : IDatabaseBackupProvider
 .UseBackupProvider<PostgresBackupProvider>()
 ```
 
-Diğer genişletme noktaları: `IMigrationHook<T>`, `IDestructiveChangeDetector`, `IMigrationReportStore`.
+Diğer genişletme noktaları: `IMigrationHistoryStore` (`.UseHistoryStore<T>()`), `IMigrationHook<T>`,
+`IDestructiveChangeDetector`, `IMigrationReportStore`.
 
 ## Geliştirme ve testler
 
@@ -392,6 +451,7 @@ tools/                          PowerShell yardımcı scriptleri
 | `Cannot open backup device ... Operating system error 5 (Access is denied)` | SQL Server hizmet hesabının `BackupFolder`'a yazma izni yok. |
 | `Operating system error 3 (The system cannot find the path specified)` | Klasör sunucuda yok ve oluşturulamadı; elle oluşturun. |
 | `The model for context ... has pending changes` | Modeli değiştirip migration eklemediniz: `./tools/migration-ekle.ps1 <Ad>`. CI'da `migration-kontrol.ps1` bunu yakalar. |
+| `Geçmiş kaydı yazılamadı` uyarısı | Uygulama kullanıcısının geçmiş tablosunu oluşturma/yazma yetkisi yok; tabloyu DBA'ya önceden oluşturtun ya da yetki verin. |
 | `'Production' ortamında otomatik migration'a izin yok` | Beklenen davranış; bkz. [Canlı ortam önerisi](#canlı-ortam-production-önerisi). |
 | Endpoint `401/403` | `.RequireAuthorization("Admin")` politikasına uygun kullanıcıyla çağırın. Örnek API'de `X-Demo-Rol: Admin` başlığı (yalnızca demo). |
 

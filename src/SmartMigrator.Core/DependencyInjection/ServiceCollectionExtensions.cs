@@ -95,6 +95,14 @@ public static class ServiceCollectionExtensions
         return builder;
     }
 
+    /// <summary>Özel bir geçmiş store'u kullanır (ör. PostgreSQL için kendi uygulamanız).</summary>
+    public static ISmartMigratorBuilder UseHistoryStore<TStore>(this ISmartMigratorBuilder builder)
+        where TStore : class, IMigrationHistoryStore
+    {
+        builder.Services.Replace(ServiceDescriptor.Singleton<IMigrationHistoryStore, TStore>());
+        return builder;
+    }
+
     /// <summary>Özel bir yedekleme sağlayıcısı kullanır.</summary>
     public static ISmartMigratorBuilder UseBackupProvider<TProvider>(this ISmartMigratorBuilder builder)
         where TProvider : class, IDatabaseBackupProvider

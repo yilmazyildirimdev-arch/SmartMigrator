@@ -25,4 +25,16 @@ public static class SmartMigratorSqlServerBuilderExtensions
         builder.Services.Replace(ServiceDescriptor.Singleton<IDatabaseBackupProvider, SqlServerBackupProvider>());
         return builder;
     }
+
+    /// <summary>
+    /// Migration çalıştırmalarını SQL Server'daki genişletilmiş geçmiş tablosuna
+    /// (varsayılan <c>__SmartMigratorHistory</c>, ayar: <c>HistoryTableName</c>) kaydeder.
+    /// Tablo kullanıcının EF modeline eklenmez; ilk kayıtta otomatik oluşturulur.
+    /// </summary>
+    public static ISmartMigratorBuilder UseSqlServerHistory(this ISmartMigratorBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Services.Replace(ServiceDescriptor.Singleton<IMigrationHistoryStore, SqlServerMigrationHistoryStore>());
+        return builder;
+    }
 }

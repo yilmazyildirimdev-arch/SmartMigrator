@@ -21,14 +21,16 @@ public class AspNetCoreTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static async Task<WebApplication> StartAppAsync(
-        string shopConnection, string? inventoryConnection = null, Action<SmartMigratorOptions>? configure = null)
+        string shopConnection, string? inventoryConnection = null, Action<SmartMigratorOptions>? configure = null,
+        bool history = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
 
         builder.Services.AddDbContext<ShopContext>(o => o.UseSqlServer(shopConnection));
-        builder.Services.AddSmartMigrator<ShopContext>(o => configure?.Invoke(o));
+        var sm = builder.Services.AddSmartMigrator<ShopContext>(o => configure?.Invoke(o));
+        if (history) sm.UseSqlServerHistory();
         var health = builder.Services.AddHealthChecks().AddPendingMigrationsCheck<ShopContext>();
 
         if (inventoryConnection is not null)
@@ -82,6 +84,25 @@ public class AspNetCoreTests
         Assert.True(lastRun.GetProperty("success").GetBoolean());
         Assert.Equal(2, Strings(lastRun.GetProperty("appliedThisRun")).Count);
         Assert.True(lastRun.GetProperty("durationMs").GetDouble() > 0);
+    }
+
+    [Fact]
+    public async Task Status_endpoint_returns_history_when_enabled()
+    {
+        await using var db = await SqlServerTestDatabase.CreateAsync();
+        await using var app = await StartAppAsync(db.ConnectionString, history: true);
+
+        var (_, before) = await GetJsonAsync(app, StatusUrl);
+        Assert.Equal(0, before.GetProperty("contexts")[0].GetProperty("history").GetArrayLength());
+
+        await app.RunMigrationsAsync<ShopContext>(Ct);
+
+        var (_, after) = await GetJsonAsync(app, StatusUrl);
+        var entry = Assert.Single(after.GetProperty("contexts")[0].GetProperty("history").EnumerateArray());
+        Assert.True(entry.GetProperty("success").GetBoolean());
+        Assert.Equal(2, entry.GetProperty("migrationIds").GetArrayLength());
+        Assert.Equal("Development", entry.GetProperty("environmentName").GetString());
+        Assert.False(string.IsNullOrEmpty(entry.GetProperty("libraryVersion").GetString()));
     }
 
     [Fact]

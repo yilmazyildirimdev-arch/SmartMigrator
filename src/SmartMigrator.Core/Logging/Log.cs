@@ -55,4 +55,10 @@ internal static partial class Log
 
     [LoggerMessage(1016, LogLevel.Information, "[{Context}] Hook tamamlandı: {Hook}.{Stage} ({ElapsedMs} ms)")]
     public static partial void HookCompleted(ILogger logger, string context, string hook, string stage, long elapsedMs);
+
+    [LoggerMessage(1017, LogLevel.Debug, "[{Context}] Geçmiş kaydı yazıldı ({Table}, başarılı={Success}).")]
+    public static partial void HistoryWritten(ILogger logger, string context, string table, bool success);
+
+    [LoggerMessage(1018, LogLevel.Warning, "[{Context}] Geçmiş kaydı yazılamadı ({Table}); migration sonucu etkilenmedi.")]
+    public static partial void HistoryFailed(ILogger logger, Exception exception, string context, string table);
 }

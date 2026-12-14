@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -18,6 +19,11 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
 {
     private static readonly string ContextName = typeof(TContext).Name;
 
+    /// <summary>Geçmiş kayıtlarına yazılan kütüphane sürümü (ör. "1.1.0").</summary>
+    public static string LibraryVersion { get; } =
+        (typeof(MigrationRunner<>).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+         ?? typeof(MigrationRunner<>).Assembly.GetName().Version?.ToString() ?? "0.0.0").Split('+')[0];
+
     private readonly TContext _context;
     private readonly SmartMigratorOptions _options;
     private readonly ILogger<MigrationRunner<TContext>> _logger;
@@ -25,6 +31,7 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
     private readonly IDatabaseBackupProvider? _backupProvider;
     private readonly IDestructiveChangeDetector _detector;
     private readonly IMigrationReportStore? _store;
+    private readonly IMigrationHistoryStore? _history;
     private readonly string _environmentName;
 
     /// <summary>Yeni bir runner oluşturur; bağımlılıklar DI tarafından sağlanır.</summary>
@@ -36,8 +43,10 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
         IHostEnvironment? environment = null,
         IDatabaseBackupProvider? backupProvider = null,
         IDestructiveChangeDetector? detector = null,
-        IMigrationReportStore? store = null)
+        IMigrationReportStore? store = null,
+        IMigrationHistoryStore? history = null)
     {
+        _history = history;
         _store = store;
         _detector = detector ?? new DestructiveChangeDetector();
         _context = context;
@@ -71,6 +80,16 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
         {
             return new MigrationReport([], [], [], null, sw.Elapsed, false, ex.Message);
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<MigrationHistoryEntry>> GetHistoryAsync(int count = 20, CancellationToken ct = default)
+    {
+        if (_history is null || !_history.CanStore(_context) || count <= 0)
+            return [];
+        if (!await DatabaseExistsAsync(ct))
+            return [];
+        return await _history.GetRecentAsync(_context, _options.HistoryTableName, count, ct);
     }
 
     /// <inheritdoc />
@@ -111,6 +130,7 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
 
         IReadOnlyList<string> applied = [];
         IReadOnlyList<string> pending = [];
+        IReadOnlyList<string> pendingBefore = [];
         IReadOnlyList<string> warnings = [];
         string? backupPath = null;
 
@@ -123,6 +143,7 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
                 Log.UpToDate(_logger, ContextName, applied.Count);
                 return new MigrationReport(applied, [], [], null, sw.Elapsed, true, null);
             }
+            pendingBefore = pending;
             Log.PendingFound(_logger, ContextName, pending.Count, string.Join(", ", pending));
 
             // 4) Yıkıcı değişiklik tespiti
@@ -160,8 +181,10 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
                 await RunHookAsync(hook, nameof(IMigrationHook<TContext>.OnAfterMigrateAsync), migrationsApplied: true,
                     () => hook.OnAfterMigrateAsync(_context, report, ct));
 
-            // 9) Süre ve rapor
-            return report with { Duration = sw.Elapsed };
+            // 9) Süre, geçmiş kaydı ve rapor
+            report = report with { Duration = sw.Elapsed };
+            await WriteHistoryAsync(report);
+            return report;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -171,7 +194,12 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
             try { (applied, pending) = await ReadMigrationsAsync(CancellationToken.None); }
             catch { /* veritabanına ulaşılamıyorsa son bilinen durum kullanılır */ }
 
-            var failed = new MigrationReport(applied, pending, warnings, backupPath, sw.Elapsed, false, ex.Message);
+            var failed = new MigrationReport(applied, pending, warnings, backupPath, sw.Elapsed, false, ex.Message)
+            {
+                AppliedThisRun = pendingBefore.Where(applied.Contains).ToList(),
+            };
+            await WriteHistoryAsync(failed);
+
             if (_options.FailOnError)
                 throw new MigrationFailedException(failed, ex);
 
@@ -194,6 +222,39 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
             throw new MigrationHookException(name, stage, migrationsApplied, ex);
         }
         Log.HookCompleted(_logger, ContextName, name, stage, sw.ElapsedMilliseconds);
+    }
+
+    /// <summary>
+    /// Geçmiş tablosuna kayıt yazar. Hata migration sonucunu DEĞİŞTİRMEZ; yalnızca uyarı loglanır
+    /// (ör. veritabanı hiç oluşturulamadıysa yazacak yer yoktur).
+    /// </summary>
+    private async Task WriteHistoryAsync(MigrationReport report)
+    {
+        if (_history is null || !_history.CanStore(_context))
+            return;
+
+        var entry = new MigrationHistoryEntry(
+            Id: 0,
+            MigrationIds: report.AppliedThisRun,
+            AppliedAtUtc: DateTime.UtcNow,
+            AppliedBy: Environment.UserName,
+            MachineName: Environment.MachineName,
+            EnvironmentName: _environmentName,
+            DurationMs: (long)report.Duration.TotalMilliseconds,
+            BackupPath: report.BackupPath,
+            Success: report.Success,
+            Error: report.Error,
+            LibraryVersion: LibraryVersion);
+        try
+        {
+            // İptal edilmiş bir çalıştırmanın bile kaydı yazılabilsin diye çağıranın token'ı kullanılmaz.
+            await _history.AddAsync(_context, _options.HistoryTableName, entry, CancellationToken.None);
+            Log.HistoryWritten(_logger, ContextName, _options.HistoryTableName, report.Success);
+        }
+        catch (Exception ex)
+        {
+            Log.HistoryFailed(_logger, ex, ContextName, _options.HistoryTableName);
+        }
     }
 
     private MigrationReport Skipped(string reason, TimeSpan elapsed) =>

@@ -13,6 +13,9 @@ namespace Microsoft.AspNetCore.Builder;
 /// <summary>Migration durum endpoint'i uzantıları.</summary>
 public static class SmartMigratorEndpointExtensions
 {
+    /// <summary>Endpoint'in döndüğü geçmiş kaydı sayısı.</summary>
+    public const int HistoryCount = 20;
+
     /// <summary>
     /// SmartMigrator'a kayıtlı TÜM DbContext'lerin migration durumunu JSON olarak dönen bir GET endpoint'i ekler.
     /// Endpoint salt okunurdur; migration çalıştırmaz. Yetkilendirme için <c>.RequireAuthorization(...)</c> ekleyin.
@@ -52,9 +55,19 @@ public static class SmartMigratorEndpointExtensions
             var runner = (IMigrationRunner)sp.GetRequiredService(typeof(IMigrationRunner<>).MakeGenericType(type));
             var report = await runner.GetStatusAsync(http.RequestAborted);
             var last = store?.GetLast(type);
+            IReadOnlyList<MigrationHistoryEntry> history = [];
+            if (report.Success)
+            {
+                try { history = await runner.GetHistoryAsync(HistoryCount, http.RequestAborted); }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Geçmiş okunamaması durum yanıtını bozmasın (ör. tabloya okuma izni yok).
+                    history = [];
+                }
+            }
             statuses.Add(new ContextMigrationStatus(
                 type.Name, report.Success, report.Error, report.HasPending, report.Applied, report.Pending,
-                last is null ? null : LastRunInfo.From(last)));
+                last is null ? null : LastRunInfo.From(last), history));
         }
 
         var response = new MigrationStatusResponse(env, time.GetUtcNow(), statuses);

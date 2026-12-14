@@ -13,6 +13,7 @@ builder.Services.AddDbContext<AppDbContext>(o =>
 builder.Services
     .AddSmartMigrator<AppDbContext>(builder.Configuration)
     .UseSqlServerBackup()
+    .UseSqlServerHistory()
     .AddHook<SeedProductsHook>();
 
 builder.Services.AddHealthChecks()
