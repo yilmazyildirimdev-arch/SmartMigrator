@@ -1,8 +1,13 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SmartMigrator.Abstractions;
+using SmartMigrator.Exceptions;
+using SmartMigrator.Logging;
 using SmartMigrator.Models;
 using SmartMigrator.Options;
 
@@ -11,6 +16,8 @@ namespace SmartMigrator.Services;
 /// <summary>Varsayılan <see cref="IMigrationRunner{TContext}"/> uygulaması.</summary>
 public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where TContext : DbContext
 {
+    private static readonly string ContextName = typeof(TContext).Name;
+
     private readonly TContext _context;
     private readonly SmartMigratorOptions _options;
     private readonly ILogger<MigrationRunner<TContext>> _logger;
@@ -47,13 +54,165 @@ public sealed class MigrationRunner<TContext> : IMigrationRunner<TContext> where
     /// <inheritdoc />
     public async Task<MigrationReport> GetStatusAsync(CancellationToken ct = default)
     {
-        var db = _context.Database;
-        var applied = (await db.GetAppliedMigrationsAsync(ct)).ToList();
-        var pending = (await db.GetPendingMigrationsAsync(ct)).ToList();
-        return new MigrationReport(applied, pending, [], null, TimeSpan.Zero, true, null);
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var (applied, pending) = await ReadMigrationsAsync(ct);
+            return new MigrationReport(applied, pending, [], null, sw.Elapsed, true, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new MigrationReport([], [], [], null, sw.Elapsed, false, ex.Message);
+        }
     }
 
     /// <inheritdoc />
-    public Task<MigrationReport> RunAsync(CancellationToken ct = default) =>
-        throw new NotImplementedException("Faz 3'te uygulanacak.");
+    public async Task<MigrationReport> RunAsync(CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        Log.Starting(_logger, ContextName, _environmentName);
+
+        // 1) AutoMigrate kapalıysa çık
+        if (!_options.AutoMigrate)
+        {
+            Log.AutoMigrateDisabled(_logger, ContextName);
+            return Skipped("AutoMigrate kapalı.", sw.Elapsed);
+        }
+
+        // 2) Ortam koruması
+        if (!_options.IsEnvironmentAllowed(_environmentName))
+        {
+            var allowed = _options.AllowedEnvironments.Length == 0 ? "(yok)" : string.Join(", ", _options.AllowedEnvironments);
+            Log.EnvironmentNotAllowed(_logger, ContextName, _environmentName, allowed);
+            return Skipped($"'{_environmentName}' ortamında otomatik migration'a izin verilmiyor.", sw.Elapsed);
+        }
+
+        IReadOnlyList<string> applied = [];
+        IReadOnlyList<string> pending = [];
+        IReadOnlyList<string> warnings = [];
+        string? backupPath = null;
+
+        try
+        {
+            // 3) Bekleyen migration'lar
+            (applied, pending) = await ReadMigrationsAsync(ct);
+            if (pending.Count == 0)
+            {
+                Log.UpToDate(_logger, ContextName, applied.Count);
+                return new MigrationReport(applied, [], [], null, sw.Elapsed, true, null);
+            }
+            Log.PendingFound(_logger, ContextName, pending.Count, string.Join(", ", pending));
+
+            // 4) Yıkıcı değişiklik tespiti
+            warnings = DetectDestructiveChanges(pending);
+            foreach (var w in warnings)
+                Log.DestructiveChange(_logger, ContextName, w);
+
+            // 5) Yedek
+            if (_options.BackupBeforeMigrate)
+                backupPath = await BackupAsync(ct);
+
+            // 6) Önce-hook'ları
+            foreach (var hook in _hooks)
+            {
+                Log.HookRunning(_logger, ContextName, hook.GetType().Name, nameof(IMigrationHook<TContext>.OnBeforeMigrateAsync));
+                await hook.OnBeforeMigrateAsync(_context, pending, ct);
+            }
+
+            // 7) Migrate
+            var migrateSw = Stopwatch.StartNew();
+            await MigrateAsync(ct);
+            migrateSw.Stop();
+
+            var (appliedAfter, pendingAfter) = await ReadMigrationsAsync(ct);
+            var appliedNow = pending.Where(appliedAfter.Contains).ToList();
+            Log.Migrated(_logger, ContextName, appliedNow.Count, migrateSw.ElapsedMilliseconds, string.Join(", ", appliedNow));
+
+            var report = new MigrationReport(appliedAfter, pendingAfter, warnings, backupPath, sw.Elapsed, true, null)
+            {
+                AppliedThisRun = appliedNow,
+            };
+
+            // 8) Sonra-hook'ları
+            foreach (var hook in _hooks)
+            {
+                Log.HookRunning(_logger, ContextName, hook.GetType().Name, nameof(IMigrationHook<TContext>.OnAfterMigrateAsync));
+                await hook.OnAfterMigrateAsync(_context, report, ct);
+            }
+
+            // 9) Süre ve rapor
+            return report with { Duration = sw.Elapsed };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            Log.Failed(_logger, ex, ContextName, sw.ElapsedMilliseconds);
+
+            // Hata anındaki durumu olabildiğince doğru raporla
+            try { (applied, pending) = await ReadMigrationsAsync(CancellationToken.None); }
+            catch { /* veritabanına ulaşılamıyorsa son bilinen durum kullanılır */ }
+
+            var failed = new MigrationReport(applied, pending, warnings, backupPath, sw.Elapsed, false, ex.Message);
+            if (_options.FailOnError)
+                throw new MigrationFailedException(failed, ex);
+
+            Log.FailureSuppressed(_logger, ContextName);
+            return failed;
+        }
+    }
+
+    private MigrationReport Skipped(string reason, TimeSpan elapsed) =>
+        MigrationReport.Empty with { Duration = elapsed, SkippedReason = reason };
+
+    private async Task<(IReadOnlyList<string> Applied, IReadOnlyList<string> Pending)> ReadMigrationsAsync(CancellationToken ct)
+    {
+        var db = _context.Database;
+        // Veritabanı yoksa GetAppliedMigrations hata verir; bu durumda hepsi bekliyor sayılır.
+        var exists = await DatabaseExistsAsync(ct);
+        IReadOnlyList<string> applied = exists ? (await db.GetAppliedMigrationsAsync(ct)).ToList() : [];
+        IReadOnlyList<string> pending = db.GetMigrations().Except(applied).ToList();
+        return (applied, pending);
+    }
+
+    private Task<bool> DatabaseExistsAsync(CancellationToken ct) =>
+        _context.GetService<IRelationalDatabaseCreator>().ExistsAsync(ct);
+
+    // Faz 4'te DestructiveChangeDetector ile doldurulacak.
+    private static IReadOnlyList<string> DetectDestructiveChanges(IReadOnlyList<string> pending) => [];
+
+    private async Task<string?> BackupAsync(CancellationToken ct)
+    {
+        if (!await DatabaseExistsAsync(ct))
+        {
+            Log.BackupSkippedNoDatabase(_logger, ContextName);
+            return null;
+        }
+
+        if (_backupProvider is null || !_backupProvider.CanBackup(_context))
+            throw new InvalidOperationException(
+                "BackupBeforeMigrate açık ancak bu veritabanı için kayıtlı bir yedek sağlayıcısı yok. " +
+                "Örn. .UseSqlServerBackup() çağırın ya da BackupBeforeMigrate'i kapatın.");
+
+        var folder = _options.BackupFolder!;
+        Log.BackupStarting(_logger, ContextName, folder);
+        var sw = Stopwatch.StartNew();
+        var path = await _backupProvider.BackupAsync(_context, folder, ct);
+        Log.BackupCompleted(_logger, ContextName, path, sw.ElapsedMilliseconds);
+        return path;
+    }
+
+    private async Task MigrateAsync(CancellationToken ct)
+    {
+        var db = _context.Database;
+        var previousTimeout = db.GetCommandTimeout();
+        db.SetCommandTimeout(_options.CommandTimeoutSeconds);
+        Log.Migrating(_logger, ContextName, _options.CommandTimeoutSeconds);
+        try
+        {
+            await db.MigrateAsync(ct);
+        }
+        finally
+        {
+            db.SetCommandTimeout(previousTimeout);
+        }
+    }
 }

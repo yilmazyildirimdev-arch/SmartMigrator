@@ -1,0 +1,49 @@
+using Microsoft.Extensions.Logging;
+
+namespace SmartMigrator.Logging;
+
+/// <summary>Yüksek performanslı (kaynak üreteçli) log mesajları. Olay kimlikleri 1000-1099 aralığındadır.</summary>
+internal static partial class Log
+{
+    [LoggerMessage(1000, LogLevel.Information, "[{Context}] Migration kontrolü başlıyor (ortam: {Environment}).")]
+    public static partial void Starting(ILogger logger, string context, string environment);
+
+    [LoggerMessage(1001, LogLevel.Information, "[{Context}] AutoMigrate kapalı; migration atlandı.")]
+    public static partial void AutoMigrateDisabled(ILogger logger, string context);
+
+    [LoggerMessage(1002, LogLevel.Warning, "[{Context}] '{Environment}' ortamında otomatik migration'a izin yok (izinli: {Allowed}); migration atlandı.")]
+    public static partial void EnvironmentNotAllowed(ILogger logger, string context, string environment, string allowed);
+
+    [LoggerMessage(1003, LogLevel.Information, "[{Context}] Veritabanı güncel; bekleyen migration yok ({AppliedCount} migration uygulanmış).")]
+    public static partial void UpToDate(ILogger logger, string context, int appliedCount);
+
+    [LoggerMessage(1004, LogLevel.Information, "[{Context}] {Count} bekleyen migration bulundu: {Pending}")]
+    public static partial void PendingFound(ILogger logger, string context, int count, string pending);
+
+    [LoggerMessage(1005, LogLevel.Warning, "[{Context}] YIKICI DEĞİŞİKLİK: {Warning}")]
+    public static partial void DestructiveChange(ILogger logger, string context, string warning);
+
+    [LoggerMessage(1006, LogLevel.Information, "[{Context}] Yedek alınıyor: {Folder}")]
+    public static partial void BackupStarting(ILogger logger, string context, string folder);
+
+    [LoggerMessage(1007, LogLevel.Information, "[{Context}] Yedek alındı: {Path} ({ElapsedMs} ms)")]
+    public static partial void BackupCompleted(ILogger logger, string context, string path, long elapsedMs);
+
+    [LoggerMessage(1008, LogLevel.Information, "[{Context}] Veritabanı henüz yok; yedek atlandı.")]
+    public static partial void BackupSkippedNoDatabase(ILogger logger, string context);
+
+    [LoggerMessage(1009, LogLevel.Debug, "[{Context}] Hook çalışıyor: {Hook}.{Stage}")]
+    public static partial void HookRunning(ILogger logger, string context, string hook, string stage);
+
+    [LoggerMessage(1010, LogLevel.Information, "[{Context}] Migration'lar uygulanıyor (komut zaman aşımı: {TimeoutSeconds} sn)...")]
+    public static partial void Migrating(ILogger logger, string context, int timeoutSeconds);
+
+    [LoggerMessage(1011, LogLevel.Information, "[{Context}] {Count} migration {ElapsedMs} ms içinde uygulandı: {Applied}")]
+    public static partial void Migrated(ILogger logger, string context, int count, long elapsedMs, string applied);
+
+    [LoggerMessage(1012, LogLevel.Error, "[{Context}] Migration başarısız oldu ({ElapsedMs} ms).")]
+    public static partial void Failed(ILogger logger, Exception exception, string context, long elapsedMs);
+
+    [LoggerMessage(1013, LogLevel.Warning, "[{Context}] FailOnError kapalı; hata raporlandı ve uygulama çalışmaya devam ediyor.")]
+    public static partial void FailureSuppressed(ILogger logger, string context);
+}

@@ -1,7 +1,7 @@
 namespace SmartMigrator.Models;
 
 /// <summary>Bir migration sorgusunun veya çalıştırmasının sonucu.</summary>
-/// <param name="Applied">Veritabanına uygulanmış migration'lar (bu çalıştırmada uygulananlar dahil).</param>
+/// <param name="Applied">Veritabanına uygulanmış tüm migration'lar (bu çalıştırmada uygulananlar dahil).</param>
 /// <param name="Pending">Henüz uygulanmamış migration'lar.</param>
 /// <param name="DestructiveWarnings">Bekleyen migration'larda tespit edilen yıkıcı değişiklik uyarıları.</param>
 /// <param name="BackupPath">Alınan yedeğin yolu; yedek alınmadıysa null.</param>
@@ -17,6 +17,12 @@ public sealed record MigrationReport(
     bool Success,
     string? Error)
 {
+    /// <summary>Bu çalıştırmada uygulanan migration'lar.</summary>
+    public IReadOnlyList<string> AppliedThisRun { get; init; } = [];
+
+    /// <summary>Migration atlandıysa nedeni (ör. AutoMigrate kapalı, ortam izinli değil); aksi halde null.</summary>
+    public string? SkippedReason { get; init; }
+
     /// <summary>Bekleyen migration var mı?</summary>
     public bool HasPending => Pending.Count > 0;
 

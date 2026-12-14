@@ -3,7 +3,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using SmartMigrator.Abstractions;
-using SmartMigrator.DependencyInjection;
 using SmartMigrator.Models;
 using SmartMigrator.Options;
 using SmartMigrator.Services;

@@ -1,13 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
+using SmartMigrator.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using SmartMigrator.Abstractions;
 using SmartMigrator.Options;
 using SmartMigrator.Services;
 
-namespace SmartMigrator.DependencyInjection;
+// Kullanıcı ek "using" yazmadan AddSmartMigrator() kullanabilsin diye standart DI namespace'i kullanılır.
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>SmartMigrator servis kayıt uzantıları.</summary>
 public static class ServiceCollectionExtensions
