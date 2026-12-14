@@ -2,6 +2,7 @@
   <!-- Yalnızca EF Core'a bağlıdır; ASP.NET Core'a BAĞLI DEĞİLDİR. -->
   <PropertyGroup>
     <PackageId>SmartMigrator.Core</PackageId>
+    <RootNamespace>SmartMigrator</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
