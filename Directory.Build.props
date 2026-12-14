@@ -23,6 +23,8 @@
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/yilmazyildirimdev-arch/SmartMigrator</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/yilmazyildirimdev-arch/SmartMigrator</PackageProjectUrl>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
